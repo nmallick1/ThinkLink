@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 
 import {
@@ -6,9 +12,15 @@ import {
   hashElementsVersion,
   sceneCoordsToViewportCoords,
 } from "../packages/excalidraw";
-import { convertToExcalidrawElements } from "../packages/element/src";
+import {
+  convertToExcalidrawElements,
+  measureText,
+} from "../packages/element/src";
+import { getFontString } from "../packages/common/src";
+import { Fonts } from "../packages/excalidraw/fonts";
 
 import styles from "./app.module.css";
+import { singleFlight } from "./singleFlight";
 import { compareScenes, descendantChanges } from "./status";
 
 import type {
@@ -146,11 +158,33 @@ function Editor({
   >([]);
   const canvas = useRef<HTMLDivElement>(null);
   const evidenceDialog = useRef<HTMLDialogElement>(null);
-  const [initialData] = useState(() => ({
-    elements: sceneElements(scene),
-    files: scene.files,
-    appState: { currentItemStrokeColor: "#d9480f" },
-  }));
+  const [initialElements] = useState(() => sceneElements(scene));
+  const [initialData] = useState(() => async () => {
+    await Fonts.loadElementsFonts(initialElements, ownerDocument);
+    const elements =
+      scene.format === "skeleton"
+        ? sceneElements(scene)
+        : initialElements.map((element) => {
+            if (
+              element.type !== "text" ||
+              element.containerId ||
+              !element.autoResize
+            ) {
+              return element;
+            }
+            const width = measureText(
+              element.text,
+              getFontString(element),
+              element.lineHeight,
+            ).width;
+            return width > element.width ? { ...element, width } : element;
+          });
+    return {
+      elements,
+      files: scene.files,
+      appState: { currentItemStrokeColor: "#d9480f" },
+    };
+  });
   const [original] = useState(() =>
     structuredClone(sceneElements(scene.origin)),
   );
@@ -274,6 +308,13 @@ function Editor({
       <div className={styles.canvas} ref={canvas}>
         <Excalidraw
           initialData={initialData}
+          initialState={{
+            viewport: {
+              target: initialElements,
+              fit: "scale-down",
+              offsets: { ui: true },
+            },
+          }}
           onExcalidrawAPI={setApi}
           ownerDocument={ownerDocument}
           viewModeEnabled={finished}
@@ -354,9 +395,11 @@ function Editor({
         </p>
         <p>
           Your feedback is about:{" "}
-          {selected
-            ? labelFor(api?.getSceneElements() || scene.elements, selected)
-            : "This diagram"}
+          <strong className={styles.feedbackTarget}>
+            {selected
+              ? labelFor(api?.getSceneElements() || scene.elements, selected)
+              : "This diagram"}
+          </strong>
         </p>
         <label htmlFor={`question-${key(ids)}`}>
           Question or requested change
@@ -462,7 +505,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const [finished, setFinished] = useState(false);
   const dirty = useRef(new Set<string>());
   const staleStatus = useRef(new Set<string>());
-  const flushing = useRef<Promise<void> | null>(null);
+  const flushing = useRef(false);
   const timer = useRef<number | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const client = useRef(view.crypto.randomUUID());
@@ -490,50 +533,43 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     stateRef.current = next;
     setState({ ...next });
   };
-  const flush = useCallback(async () => {
-    if (flushing.current) {
-      await flushing.current;
-      if (!dirty.current.size) {
-        return;
-      }
-    }
-    const task = (async () => {
-      while (dirty.current.size) {
-        const sceneKey = [...dirty.current][0];
-        const current = stateRef.current?.scenes.find(
-          (item) => key(item.path) === sceneKey,
-        );
-        if (!current) {
-          throw new Error("Could not find the edited scene.");
+  const flush = useMemo(
+    () =>
+      singleFlight(async () => {
+        flushing.current = true;
+        try {
+          while (dirty.current.size) {
+            const sceneKey = [...dirty.current][0];
+            const current = stateRef.current?.scenes.find(
+              (item) => key(item.path) === sceneKey,
+            );
+            if (!current) {
+              throw new Error("Could not find the edited scene.");
+            }
+            const captured = structuredClone(current);
+            const saved: Scene = await api("/api/explain/scene", captured);
+            const latest = stateRef.current?.scenes.find(
+              (item) => key(item.path) === sceneKey,
+            );
+            if (!latest) {
+              throw new Error("Could not find the edited scene.");
+            }
+            latest.revision = saved.revision;
+            if (
+              hashElementsVersion(latest.elements) ===
+                hashElementsVersion(captured.elements) &&
+              JSON.stringify(latest.files) === JSON.stringify(captured.files) &&
+              latest.userChanged === captured.userChanged
+            ) {
+              dirty.current.delete(sceneKey);
+            }
+          }
+        } finally {
+          flushing.current = false;
         }
-        const captured = structuredClone(current);
-        const saved: Scene = await api("/api/explain/scene", captured);
-        const latest = stateRef.current?.scenes.find(
-          (item) => key(item.path) === sceneKey,
-        );
-        if (!latest) {
-          throw new Error("Could not find the edited scene.");
-        }
-        latest.revision = saved.revision;
-        if (
-          hashElementsVersion(latest.elements) ===
-            hashElementsVersion(captured.elements) &&
-          JSON.stringify(latest.files) === JSON.stringify(captured.files) &&
-          latest.userChanged === captured.userChanged
-        ) {
-          dirty.current.delete(sceneKey);
-        }
-      }
-    })();
-    flushing.current = task;
-    try {
-      await task;
-    } finally {
-      if (flushing.current === task) {
-        flushing.current = null;
-      }
-    }
-  }, [api]);
+      }),
+    [api],
+  );
   const save = (next: Scene) => {
     const current = stateRef.current?.scenes.find(
       (item) => key(item.path) === key(next.path),

@@ -45,6 +45,9 @@
   margin: 0;
   font-size: 17px;
 }
+.feedbackTarget {
+  color: #5146aa;
+}
 .sidebar textarea {
   min-height: 100px;
   resize: vertical;

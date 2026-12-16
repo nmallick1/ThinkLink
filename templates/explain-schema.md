@@ -15,7 +15,9 @@ clear, not to pack everything into a small area. Group related items, leave
 space between them, avoid overlapping boxes and crossing arrows where practical,
 and keep labels readable. Use short labels and brief notes where they clarify
 the picture. Label flows or connections when their meaning is not obvious.
-Use drill-down to keep each scene focused without omitting important context.
+Use drill-down only when the extra detail would make a scene crowded. If the
+information fits clearly in one scene, keep it there instead of creating
+another level. Detail scenes are optional and can be requested later.
 
 Use the supported shapes and arrows to express the chosen form; do not imply
 that a shape has a formal meaning it does not have. Make arrow direction match
@@ -23,6 +25,10 @@ the relationship shown. Distinguish observed behavior from proposals, and do
 not invent relationships or evidence. Check each scene's coordinates and
 bindings before opening the review; layout is authored by the agent, not
 automatically arranged.
+
+Leave space around the content, including above headings for the editor
+toolbar. Keep standalone text short or use explicit line breaks so it fits
+the canvas. Size boxes to fit their labels.
 
 ## Schema
 
