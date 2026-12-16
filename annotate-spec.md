@@ -1,5 +1,8 @@
 # /annotate — Browser review loop for AI agents (spec v2)
 
+This is the original Annotate specification. The project is now ThinkLink; see
+the README for current command names and installation.
+
 ## 1. Goal
 Show agent output (a plan, or any answer) in a local browser page. The user annotates, edits and pastes screenshots there. One click sends the decision back to the agent. The tool uses only code and hooks: no AI, no MCP and no npm dependencies.
 

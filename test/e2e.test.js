@@ -13,7 +13,7 @@ const COPILOT_HOME = path.join(HOME, 'copilot');
 process.env.ANNOTATE_HOME = path.join(HOME, 'data');
 process.env.ANNOTATE_BROWSER = 'none';
 process.env.COPILOT_HOME = COPILOT_HOME;
-const BIN = path.join(__dirname, '..', 'bin', 'annotate.js');
+const BIN = path.join(__dirname, '..', 'bin', 'thinklink.js');
 const review = require('../lib/review');
 const core = require('../lib/core');
 core.writeJson(path.join(core.home(), 'config.json'), { closeGraceSec: 0.15 });
@@ -436,22 +436,30 @@ test('off for a folder: hook passes through; bad input never crashes', async () 
 test('installer is idempotent and uninstall removes only our entries', () => {
   const h = path.join(HOME, 'fakehome');
   fs.mkdirSync(path.join(h, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(h, '.claude', 'settings.json'), JSON.stringify({ model: 'x', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] }] } }));
+  fs.writeFileSync(path.join(h, '.claude', 'settings.json'), JSON.stringify({ model: 'x', hooks: { PreToolUse: [
+    { matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] },
+    { matcher: '.*', hooks: [{ type: 'command', command: 'node "old/bin/annotate.js" hook claude' }] },
+  ] } }));
+  fs.mkdirSync(path.join(h, '.claude', 'commands'), { recursive: true });
+  fs.writeFileSync(path.join(h, '.claude', 'commands', 'annotate.md'), 'legacy command');
   const saved = process.env.COPILOT_HOME;
   delete process.env.COPILOT_HOME;
   try {
     for (let i = 0; i < 2; i++) assert.equal(cli(['install', '--harness', 'copilot,claude,cursor', '--home', h]).code, 0);
     const s = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
     assert.equal(s.model, 'x');
-    assert.equal(s.hooks.PreToolUse.length, 2, 'one user hook + one annotate hook, no duplicates');
-    assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'annotate.md')));
+    assert.equal(s.hooks.PreToolUse.length, 2, 'one user hook + one ThinkLink hook, no duplicates');
+    assert.match(s.hooks.PreToolUse[1].hooks[0].command, /thinklink\.js/);
+    assert.equal(fs.readFileSync(path.join(h, '.claude', 'commands', 'annotate.md'), 'utf8'), 'legacy command');
+    assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'thinklink.md')));
     assert.ok(fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
-    assert.ok(fs.readFileSync(path.join(h, '.copilot', 'skills', 'annotate', 'SKILL.md'), 'utf8').startsWith('---\nname: annotate'));
+    assert.ok(fs.readFileSync(path.join(h, '.copilot', 'skills', 'thinklink', 'SKILL.md'), 'utf8').startsWith('---\nname: thinklink'));
     assert.ok(!fs.existsSync(path.join(h, '.cursor')), 'cursor needs --allow-cursor');
     cli(['uninstall', '--harness', 'copilot,claude', '--home', h]);
     const u = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
     assert.deepEqual(u.hooks, { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] }] });
     assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
+    assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'annotate.md')));
   } finally { process.env.COPILOT_HOME = saved; }
 });
 
@@ -499,6 +507,7 @@ test('on-demand session bridge uses a unique request, not the folder', async () 
     sessionId: 'actual-session', cwd: HOME, toolName: 'powershell',
     toolArgs: { command: `node "${BIN}" path --request ${request}` },
   });
+
   const opened = cli(['open', file], undefined, launcher);
   assert.equal(opened.code, 0, opened.err);
   const id = opened.out.match(/Review (r-[a-f0-9]+)/)[1];
@@ -524,6 +533,17 @@ test('on-demand session bridge uses a unique request, not the folder', async () 
   const fallbackMeta = review.getMeta(fallback.out.match(/Review (r-[a-f0-9]+)/)[1]);
   const fallbackRef = (await review.request(fallbackMeta, 'GET', '/api/doc')).json.files[0];
   assert.equal((await review.request(fallbackMeta, 'GET', `/api/file/${fallbackRef.id}`)).json.doc, '# Session artifact');
+});
+
+test('legacy annotate entry point still attaches session context', async () => {
+  const request = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const legacy = path.join(__dirname, '..', 'bin', 'annotate.js');
+  await hookAsync('copilot', {
+    sessionId: 'legacy-session', cwd: HOME, toolName: 'powershell',
+    toolArgs: { command: `node "${legacy}" path --request ${request}` },
+  });
+  const sidecar = core.readJson(path.join(core.home(), 'inbox', `annotate-${request}.md.context.json`));
+  assert.equal(sidecar.session, 'legacy-session');
 });
 
 test('edit preview returns selected-review diff without changing the saved document or decision', async () => {

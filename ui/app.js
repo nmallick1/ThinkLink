@@ -818,7 +818,7 @@
       const j = await apiJson('/api/heartbeat', { method: 'POST' });
       if (selectedId !== beatingId) return;
       if (j.result && !S.done) showFinal(j.result, false); else if ($('status').classList.contains('err') && /server/.test($('status').textContent)) status('');
-    } catch { if (selectedId === beatingId) status('The review server is not responding. Your draft is kept in this browser. Run /annotate again to reopen it.', true); }
+    } catch { if (selectedId === beatingId) status('The review server is not responding. Your draft is kept in this browser. Run /thinklink again to reopen it.', true); }
   }
 
   function applyReview() {

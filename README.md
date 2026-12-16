@@ -1,4 +1,4 @@
-# annotate — review AI agent output in your browser
+# ThinkLink — understand and review AI agent output
 
 Open a plan, or any agent answer, directly in a local Markdown review page. Select text to comment on it; paste a screenshot into that comment or into the overall comment. Edit text, then click **Done** or **Request changes**. Close the tab when ready.
 
@@ -18,7 +18,7 @@ Local `.md` paths become inline expand buttons. They start collapsed; the file i
 
 Relative paths resolve beside the source document, then against the command's working folder, the session's working folder, and the current Copilot session folder and its `files` subfolder. The session hook carries the working folder; the real session ID identifies its files. No session logs or transcripts are read. References inside an expanded Markdown file resolve beside that file. Referenced files are read-only; the main editor still edits only the review text. Comments and screenshots on embedded Markdown include its source file in the feedback. Clicking a saved comment reopens its file.
 
-Normal `/annotate` use needs no `--base-dir`. The agent opens the review from the project it is reviewing; session files resolve automatically. Files outside these known folders need absolute paths in new content. The tool never searches other projects or other sessions, and never guesses partial filenames. `--base-dir` remains an optional override for direct CLI use; when supplied, it replaces the default roots for relative references.
+Normal `/thinklink` use needs no `--base-dir`. The agent opens the review from the project it is reviewing; session files resolve automatically. Files outside these known folders need absolute paths in new content. The tool never searches other projects or other sessions, and never guesses partial filenames. `--base-dir` remains an optional override for direct CLI use; when supplied, it replaces the default roots for relative references.
 
 File access requires the dashboard token and an ID registered from the review or an opened Markdown file, not a browser-supplied path. Previews are limited to 1 MB per Markdown file, 5 MB per image and eight nested levels. Read or image-display errors appear at the reference with Retry. Generated embeds never enter the review text or its diff.
 
@@ -34,38 +34,42 @@ Reviews need a real session ID. Copilot, Claude and Gemini pre-tool hooks attach
 
 Review links now give local dashboard access across sessions. Keep links private. Host, Origin and token checks still apply; there is no login or cloud service.
 
-When a plan or `/annotate` response is revised after feedback, **Previous review feedback** appears collapsed above the document. Open it to see the prior comments, edits, overall note and screenshots. This is separate from the plan-version diff and the current review draft. Feedback remains available only while its review is retained (seven days by default). For direct CLI revisions, use `--previous <review-id>` with the same session and harness; unrelated reviews are not linked.
+When a plan or `/thinklink` response is revised after feedback, **Previous review feedback** appears collapsed above the document. Open it to see the prior comments, edits, overall note and screenshots. This is separate from the plan-version diff and the current review draft. Feedback remains available only while its review is retained (seven days by default). For direct CLI revisions, use `--previous <review-id>` with the same session and harness; unrelated reviews are not linked.
 
 ## Install
 
 ```powershell
-node bin\annotate.js install                     # Copilot, plus each app whose folder exists
-node bin\annotate.js install --harness copilot,claude
-node bin\annotate.js uninstall                   # removes only annotate entries
+node bin\thinklink.js install                     # Copilot, plus each app whose folder exists
+node bin\thinklink.js install --harness copilot,claude
+node bin\thinklink.js uninstall
 ```
 
-| App | Plan-mode intercept | `/annotate` command | Files written |
+Run these commands from a source checkout. The npm package is not published yet.
+
+Existing reviews and settings remain in `~/.annotate`, and `ANNOTATE_*` environment variables remain supported. An earlier `/annotate` command is left in place for compatibility. The Copilot hook keeps its existing `annotate.json` filename so an upgrade does not create duplicate plan reviews.
+
+| App | Plan-mode intercept | `/thinklink` command | Files written |
 |---|---|---|---|
-| Copilot CLI, VS Code Copilot agent, Copilot app | preToolUse hook on `exit_plan_mode` | skill `/annotate` (CLI); prompt file `/annotate` (VS Code) | `~/.copilot/hooks/annotate.json`, `~/.copilot/skills/annotate/SKILL.md`, `%APPDATA%/Code/User/prompts/annotate.prompt.md` |
-| Claude Code | PreToolUse hook on `ExitPlanMode` | `/annotate` | `~/.claude/settings.json` (merged, backup kept), `~/.claude/commands/annotate.md` |
-| Codex | Stop hook (`<proposed_plan>`) | `/annotate` prompt | `~/.codex/hooks.json`, `~/.codex/prompts/annotate.md` (may need `[features] codex_hooks = true`) |
-| Gemini CLI | BeforeTool hook on `exit_plan_mode` | `/annotate` | `~/.gemini/settings.json`, `~/.gemini/commands/annotate.toml` |
+| Copilot CLI, VS Code Copilot agent, Copilot app | preToolUse hook on `exit_plan_mode` | skill `/thinklink` (CLI); prompt file `/thinklink` (VS Code) | `~/.copilot/hooks/annotate.json`, `~/.copilot/skills/thinklink/SKILL.md`, `%APPDATA%/Code/User/prompts/thinklink.prompt.md` |
+| Claude Code | PreToolUse hook on `ExitPlanMode` | `/thinklink` | `~/.claude/settings.json` (merged, backup kept), `~/.claude/commands/thinklink.md` |
+| Codex | Stop hook (`<proposed_plan>`) | `/thinklink` prompt | `~/.codex/hooks.json`, `~/.codex/prompts/thinklink.md` (may need `[features] codex_hooks = true`) |
+| Gemini CLI | BeforeTool hook on `exit_plan_mode` | `/thinklink` | `~/.gemini/settings.json`, `~/.gemini/commands/thinklink.toml` |
 | Windsurf, Cline, Roo | none | workflow / command | see `lib/install.js` |
 | Cursor | none | command | only with `--allow-cursor` |
 
 ## Use
 
 - **Plan mode**: when the agent exits plan mode, the review page opens. Done with no comments, or with "LGTM", "looks good", "ship it", and similar, approves the plan. Anything else returns your feedback, and the agent revises the plan. The next review shows a diff against the previous plan.
-- **`/annotate <request>`**: the agent answers in Markdown and opens the answer for review. Example: `/annotate show me what is done and what remains`.
-- **`/annotate explain <question>`**: the agent chooses a diagram type and layout suited to the explanation and opens an editable, evidence-backed diagram. The overview and one detail level are prepared first. Right-click a box for **Drill down**, or use its **+** if the detail exists. Details open in a modal with breadcrumbs. Use a box's evidence badge to view citations, or select it to send a targeted question to the agent. Agent replies appear beside the diagram. **Done ends exploration; it does not approve implementation.**
-- **`/annotate`** (no arguments): the agent repeats its last reply word for word and opens it. It reads no logs or session files.
-- **`/annotate off` / `on` / `status`**: turn the plan-mode intercept off or on for this folder. `ANNOTATE_OFF=1` turns it off everywhere.
+- **`/thinklink <request>`**: the agent answers in Markdown and opens the answer for review. Example: `/thinklink show me what is done and what remains`.
+- **`/thinklink explain <question>`**: the agent chooses a diagram type and layout suited to the explanation and opens an editable, evidence-backed diagram. The overview and one detail level are prepared first. Right-click a box for **Drill down**, or use its **+** if the detail exists. Details open in a modal with breadcrumbs. Use a box's evidence badge to view citations, or select it to send a targeted question to the agent. Agent replies appear beside the diagram. **Done ends exploration; it does not approve implementation.**
+- **`/thinklink`** (no arguments): the agent repeats its last reply word for word and opens it. It reads no logs or session files.
+- **`/thinklink off` / `on` / `status`**: turn the plan-mode intercept off or on for this folder. `ANNOTATE_OFF=1` turns it off everywhere.
 
 ### Long reviews
 
 Hooks have time limits. Before the limit, the hook tells the agent "wait, I need more time", and the agent calls again. The new call attaches to the same open review. After 6 retries the agent ends its turn; your review stays open, and a later call picks up the result.
 
-Closing the last tab for a pending review defers it after a short grace period. No decision is recorded, and the agent stops waiting. A quick reload or another open tab prevents deferral. To return later, run `node bin\annotate.js reopen <review-id>`; after you decide, the agent can run `wait <review-id>` for the result. Switching sessions keeps the review pending without deferring it.
+Closing the last tab for a pending review defers it after a short grace period. No decision is recorded, and the agent stops waiting. A quick reload or another open tab prevents deferral. To return later, run `node bin\thinklink.js reopen <review-id>`; after you decide, the agent can run `wait <review-id>` for the result. Switching sessions keeps the review pending without deferring it.
 
 The dashboard stops after its idle limit but keeps pending reviews; `reopen` starts it again. A lost connection can also defer the review; reconnecting resumes it without a decision. Drafts are stored in the browser for that dashboard port. Reviews expire after the configured retention period.
 
@@ -91,7 +95,7 @@ The editor bundle is about 20 MB. To rebuild it from the local fork, install the
 
 ## License and credits
 
-Annotate is MIT licensed; see [LICENSE](LICENSE). The Explain editor includes a
+ThinkLink is MIT licensed; see [LICENSE](LICENSE). The Explain editor includes a
 modified [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT), based on
 commit `0d0121807d4ba7ec50b87f70f2cfcb9dc8817a91`; its source and license are
 in `excalidraw-fork`. The editor also bundles third-party packages and fonts

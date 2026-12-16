@@ -4,26 +4,26 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('../lib/core');
 
-const BIN = __filename.replace(/\\/g, '/');
-const HELP = `annotate: review agent output in a local browser page.
+const BIN = require.main.filename.replace(/\\/g, '/');
+const HELP = `ThinkLink: review agent output in a local browser page.
 
 Usage:
-  annotate path [--request UUID]         Print a new file path to write content to
-  annotate open <file> [--title T] [--session ID] [--harness H] [--session-title T] [--base-dir DIR] [--previous ID] [--no-browser]
+  thinklink path [--request UUID]         Print a new file path to write content to
+  thinklink open <file> [--title T] [--session ID] [--harness H] [--session-title T] [--base-dir DIR] [--previous ID] [--no-browser]
                                          Start a review; prints the review id and URL
-  annotate reopen <id> [--no-browser]     Reopen an existing review and its dashboard
-  annotate wait <id> [--timeout S]       Wait up to S seconds (default 100) for a decision
+  thinklink reopen <id> [--no-browser]     Reopen an existing review and its dashboard
+  thinklink wait <id> [--timeout S]       Wait up to S seconds (default 100) for a decision
                                          Prints APPROVED, FEEDBACK, DEFERRED, CLOSED or PENDING
-  annotate explain-open <file> [--session ID] [--harness H] [--no-browser]
+  thinklink explain-open <file> [--session ID] [--harness H] [--no-browser]
                                          Open a version 1 explain diagram JSON file
-  annotate explain-wait <id> [--timeout S]
+  thinklink explain-wait <id> [--timeout S]
                                          Wait for a diagram request, Done or deferral
-  annotate explain-reply <id> <request-id> <file>
+  thinklink explain-reply <id> <request-id> <file>
                                          Send an answer and optional drill-down scene as JSON
-  annotate hook <copilot|claude|codex|gemini> [--budget S]
+  thinklink hook <copilot|claude|codex|gemini> [--budget S]
                                          Hook entry: reads hook JSON on stdin
-  annotate on | off | status [--cwd DIR] Turn plan reviews on or off for a folder
-  annotate install | uninstall [--harness all|copilot,claude,...] [--allow-cursor] [--home DIR]
+  thinklink on | off | status [--cwd DIR] Turn plan reviews on or off for a folder
+  thinklink install | uninstall [--harness all|copilot,claude,...] [--allow-cursor] [--home DIR]
 
 Environment:
   ANNOTATE_BROWSER=none|<command>  Do not open a browser, or use this browser command
@@ -61,7 +61,7 @@ async function main() {
     }
     case 'open': {
       const file = f._[0];
-      if (!file) throw new Error('Usage: annotate open <file> [--title T]');
+      if (!file) throw new Error('Usage: thinklink open <file> [--title T]');
       const content = fs.readFileSync(file, 'utf8');
       if (!content.trim()) throw new Error(`${file} is empty`);
       const { openReview } = require('../lib/review');
@@ -80,7 +80,7 @@ async function main() {
     }
     case 'explain-open': {
       const file = f._[0];
-      if (!file) throw new Error('Usage: annotate explain-open <file> [--session ID]');
+      if (!file) throw new Error('Usage: thinklink explain-open <file> [--session ID]');
       if (!fs.existsSync(path.join(__dirname, '..', 'ui', 'explain', 'index.html'))) {
         throw new Error('The bundled explain editor is missing. Build it from the Excalidraw fork first.');
       }
@@ -125,7 +125,7 @@ async function main() {
     }
     case 'explain-reply': {
       const id = core.assertId(f._[0]), requestId = core.assertId(f._[1]), file = f._[2];
-      if (!file) throw new Error('Usage: annotate explain-reply <id> <request-id> <file>');
+      if (!file) throw new Error('Usage: thinklink explain-reply <id> <request-id> <file>');
       const { getMeta, request } = require('../lib/review');
       const meta = getMeta(id);
       if (!meta || meta.kind !== 'explain') throw new Error('Explain review not found.');
@@ -188,4 +188,4 @@ async function main() {
 // Exit once stdout is flushed, so keep-alive sockets cannot hold a hook open.
 main()
   .then(() => { if (process.argv[2] !== 'serve') process.stdout.write('', () => process.exit(0)); })
-  .catch(e => { console.error(`annotate: ${e.message}`); process.exit(1); });
+  .catch(e => { console.error(`thinklink: ${e.message}`); process.exit(1); });
