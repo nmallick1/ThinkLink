@@ -1,0 +1,10 @@
+{
+  "name": "annotate",
+  "version": "0.1.0",
+  "description": "Review AI agent output in a local browser page: comment, edit, paste screenshots, then send the decision back to the agent. Hooks only; no AI, no MCP, no dependencies.",
+  "bin": { "annotate": "bin/annotate.js" },
+  "scripts": { "test": "node --test --test-concurrency=1 test/" },
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "private": true
+}

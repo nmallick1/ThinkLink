@@ -1,0 +1,114 @@
+:global(html),
+:global(body),
+:global(#root) {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  font-family: system-ui, sans-serif;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #ddd;
+}
+
+.header span,
+.sidebar p {
+  color: #555;
+  font-size: 13px;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sidebar {
+  width: 260px;
+  padding: 16px;
+  border-left: 1px solid #ddd;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sidebar h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.sidebar textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.sidebar textarea[readonly] {
+  flex: 1;
+}
+
+.badge {
+  position: absolute;
+  transform: translate(-100%, -50%);
+  z-index: 5;
+  width: 26px;
+  height: 26px;
+  border: 1px solid #6b63c5;
+  border-radius: 50%;
+  background: white;
+  color: #5146aa;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.dialog {
+  width: min(94vw, 1500px);
+  height: min(88vh, 960px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid #bbb;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog::backdrop {
+  background: #0008;
+}
+
+.modalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid #ddd;
+}
+
+.modalHeader nav button {
+  border: 0;
+  color: #5146aa;
+  background: none;
+  cursor: pointer;
+}

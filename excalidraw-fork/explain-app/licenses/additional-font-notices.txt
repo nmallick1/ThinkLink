@@ -1,0 +1,16 @@
+Assistant
+Copyright 2020 The Assistant Project Authors (https://github.com/hafontia/Assistant).
+Copyright 2010 The Source Sans Pro Authors (https://github.com/adobe-fonts/source-sans-pro),
+with Reserved Font Name "Source". Source is a trademark of Adobe Systems
+Incorporated in the United States and/or other countries.
+
+Cascadia Code
+Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name
+Cascadia Code. https://github.com/microsoft/cascadia-code
+
+Virgil
+Copyright (c) 2011 by Your Own Font Foundry. All rights reserved.
+https://github.com/excalidraw/virgil
+
+These fonts are licensed under the SIL Open Font License, Version 1.1. The
+complete license is reproduced in the Excalifont font notice below.

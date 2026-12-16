@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Review</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/shared.js"></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="workspace">
+<nav class="sessions" aria-label="Agent sessions">
+  <h2>Sessions</h2>
+  <input id="session-search" type="search" placeholder="Find a session" aria-label="Find a session">
+  <p id="session-status" class="help" role="status"></p>
+  <ul id="session-list"></ul>
+</nav>
+<div class="review-pane">
+<header>
+  <div class="title"><span id="kind" class="tag"></span><h1 id="title">Loading…</h1></div>
+  <div class="actions">
+    <span id="hint" class="hint" role="status" hidden></span>
+    <button id="btn-edit" type="button" title="Edit the text. Your edits are sent as a diff.">Edit text</button>
+    <button id="btn-changes" type="button" disabled hidden title="Send feedback and ask the agent to revise.">Request changes</button>
+    <button id="btn-done" type="button" class="primary">Done</button>
+  </div>
+</header>
+<div id="status" class="status" hidden></div>
+<div id="banner" class="banner" hidden>
+  <details><summary>This version changed since the last one you reviewed. Show what changed.</summary><pre id="prevdiff"></pre></details>
+</div>
+<details id="previous-feedback" class="previous-feedback" hidden>
+  <summary>Previous review feedback</summary>
+  <p id="previous-feedback-date" class="help"></p>
+  <pre id="previous-feedback-text"></pre>
+  <div id="previous-feedback-images" class="previous-feedback-images"></div>
+</details>
+<main id="main">
+  <section class="docwrap">
+    <article id="doc" class="doc" tabindex="-1"></article>
+    <div id="editwrap" hidden>
+      <ul id="edit-annotations" aria-label="Comment selection warnings"></ul>
+      <textarea id="editor" spellcheck="true" aria-label="Edit the text" title="Commented text appears as *text*[1]. Generated markers are not sent to the agent."></textarea>
+      <button id="btn-undo-edits" type="button" hidden>Undo all edits</button>
+      <details id="edit-changes" hidden>
+        <summary>Your changes</summary>
+        <p id="edit-diff-status" class="help" role="status">No changes.</p>
+        <pre id="edit-diff" aria-label="Changes from the original" hidden></pre>
+      </details>
+    </div>
+    <div class="overall-comment">
+      <textarea id="overall" rows="1" aria-label="Overall comment" placeholder="Overall comment (optional). Paste screenshots here."></textarea>
+      <div id="overall-images" class="attachments"></div>
+    </div>
+  </section>
+  <aside id="comments-pane" hidden>
+    <section>
+      <h2>Comments <span id="ccount" class="count"></span></h2>
+      <div id="newc" class="card" hidden>
+        <blockquote id="newc-quote"></blockquote>
+        <div id="newc-path" class="path"></div>
+        <textarea id="newc-text" rows="3" aria-label="New comment" placeholder="Write a comment. Paste or drop a screenshot here."></textarea>
+        <div id="newc-images" class="attachments"></div>
+        <div class="row"><button id="newc-add" type="button" class="primary">Add</button><button id="newc-cancel" type="button">Cancel</button></div>
+      </div>
+      <ol id="comments"></ol>
+    </section>
+  </aside>
+</main>
+<div id="final" class="final" hidden>
+  <h2 id="final-title"></h2><pre id="final-text"></pre>
+  <p>Your decision was sent. Return to your AI agent; it will continue. You can close this tab.</p>
+</div>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,831 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+import {
+  Excalidraw,
+  hashElementsVersion,
+  sceneCoordsToViewportCoords,
+} from "../packages/excalidraw";
+import { convertToExcalidrawElements } from "../packages/element/src";
+
+import styles from "./app.module.css";
+import { compareScenes, descendantChanges } from "./status";
+
+import type {
+  BinaryFiles,
+  ExcalidrawElement,
+} from "../packages/element/src/types";
+import type {
+  AppState,
+  ExcalidrawImperativeAPI,
+} from "../packages/excalidraw/types";
+
+type Evidence = Record<string, { label: string; ref: string }[]>;
+type Scene = {
+  path: string[];
+  format: "skeleton" | "excalidraw";
+  elements: readonly ExcalidrawElement[];
+  files: BinaryFiles;
+  evidence: Evidence;
+  revision: number;
+  userChanged?: boolean;
+  agentChanged?: boolean;
+  origin: {
+    format: "skeleton" | "excalidraw";
+    elements: readonly ExcalidrawElement[];
+    files: BinaryFiles;
+  };
+};
+type Request = {
+  id: string;
+  kind: string;
+  path: string[];
+  targetId: string | null;
+  question: string;
+  status: string;
+  answer?: string;
+};
+type State = { title: string; scenes: Scene[]; requests: Request[] };
+type PathItem = { id: string; title: string };
+const key = (path: readonly string[]) => JSON.stringify(path);
+const sceneIds = (path: PathItem[]) => path.map((item) => item.id);
+const sceneElements = (scene: Pick<Scene, "format" | "elements">) =>
+  scene.format === "skeleton"
+    ? convertToExcalidrawElements(
+        scene.elements as Parameters<typeof convertToExcalidrawElements>[0],
+        { regenerateIds: false },
+      )
+    : scene.elements;
+const hasUserChanges = (
+  scene: Scene,
+  elements: readonly ExcalidrawElement[] = sceneElements(scene),
+) =>
+  compareScenes(sceneElements(scene.origin), elements).changed ||
+  JSON.stringify(scene.files) !== JSON.stringify(scene.origin.files);
+const labelFor = (elements: readonly ExcalidrawElement[], id: string) => {
+  const label = elements.find(
+    (element) =>
+      element.type === "text" &&
+      element.containerId === id &&
+      !element.isDeleted,
+  );
+  return label?.type === "text" ? label.text : id;
+};
+type Overlay = {
+  id: string;
+  title: string;
+  left: number;
+  top: number;
+  agent: boolean;
+  user: boolean;
+};
+
+function ChangeLabel({ item }: { item: Overlay }) {
+  const description =
+    item.agent && item.user ? "Agent and user" : item.agent ? "Agent" : "User";
+  return (
+    <span
+      className={styles.changeLabel}
+      style={{ left: item.left, top: item.top }}
+      aria-label={`${description} changes below ${item.title}`}
+      title={`${description} changes below ${item.title}`}
+    >
+      {item.agent && <span className={styles.agentLabel}>A</span>}
+      {item.user && <span className={styles.userLabel}>U</span>}
+    </span>
+  );
+}
+
+function Editor({
+  path,
+  scene,
+  scenes,
+  requests,
+  save,
+  open,
+  send,
+  ownerDocument,
+  draftPrefix,
+  finished,
+}: {
+  path: PathItem[];
+  scene: Scene;
+  scenes: Scene[];
+  requests: Request[];
+  save: (scene: Scene) => void;
+  open: (item: PathItem) => void;
+  send: (
+    kind: "question" | "drill-down",
+    targetId: string | null,
+    question?: string,
+  ) => Promise<void>;
+  ownerDocument: Document;
+  draftPrefix: string;
+  finished: boolean;
+}) {
+  const view = ownerDocument.defaultView;
+  if (!view) {
+    throw new Error("The browser window is unavailable.");
+  }
+  const ids = sceneIds(path);
+  const draftKey = `${draftPrefix}:${key(ids)}`;
+  const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [question, setQuestion] = useState(
+    () => view.localStorage.getItem(draftKey) || "",
+  );
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [evidenceTarget, setEvidenceTarget] = useState<string | null>(null);
+  const [badges, setBadges] = useState<
+    { id: string; title: string; left: number; top: number }[]
+  >([]);
+  const [changeOverlays, setChangeOverlays] = useState<Overlay[]>([]);
+  const [evidenceBadges, setEvidenceBadges] = useState<
+    { id: string; title: string; left: number; top: number; count: number }[]
+  >([]);
+  const canvas = useRef<HTMLDivElement>(null);
+  const evidenceDialog = useRef<HTMLDialogElement>(null);
+  const [initialData] = useState(() => ({
+    elements: sceneElements(scene),
+    files: scene.files,
+    appState: { currentItemStrokeColor: "#d9480f" },
+  }));
+  const [original] = useState(() =>
+    structuredClone(sceneElements(scene.origin)),
+  );
+  const prepared = new Set(scenes.map((item) => key(item.path)));
+
+  const refreshBadges = (
+    elements: readonly ExcalidrawElement[],
+    state: AppState,
+  ) => {
+    const bounds = canvas.current?.getBoundingClientRect();
+    if (!bounds) {
+      return;
+    }
+    const next = elements.flatMap((element) => {
+      if (element.isDeleted || !prepared.has(key([...ids, element.id]))) {
+        return [];
+      }
+      const position = sceneCoordsToViewportCoords(
+        { sceneX: element.x + element.width, sceneY: element.y },
+        state,
+      );
+      return [
+        {
+          id: element.id,
+          title: labelFor(elements, element.id),
+          left: position.x - bounds.left,
+          top: position.y - bounds.top,
+        },
+      ];
+    });
+    setBadges((previous) =>
+      JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+    );
+    const changed = elements.flatMap((element) => {
+      if (
+        element.isDeleted ||
+        !["rectangle", "diamond", "ellipse"].includes(element.type)
+      ) {
+        return [];
+      }
+      const descendants = descendantChanges(scenes, ids, element.id);
+      const agent = descendants.agent;
+      const user = descendants.user;
+      if (!agent && !user) {
+        return [];
+      }
+      const position = sceneCoordsToViewportCoords(
+        { sceneX: element.x, sceneY: element.y },
+        state,
+      );
+      return [
+        {
+          id: element.id,
+          title: labelFor(elements, element.id),
+          left: position.x - bounds.left,
+          top: position.y - bounds.top,
+          agent,
+          user,
+        },
+      ];
+    });
+    setChangeOverlays((previous) =>
+      JSON.stringify(previous) === JSON.stringify(changed) ? previous : changed,
+    );
+    const evidence = elements.flatMap((element) => {
+      const count = scene.evidence[element.id]?.length || 0;
+      if (element.isDeleted || !count) {
+        return [];
+      }
+      const position = sceneCoordsToViewportCoords(
+        {
+          sceneX: element.x + element.width,
+          sceneY: element.y + element.height,
+        },
+        state,
+      );
+      return [
+        {
+          id: element.id,
+          title: labelFor(elements, element.id),
+          left: position.x - bounds.left,
+          top: position.y - bounds.top,
+          count,
+        },
+      ];
+    });
+    setEvidenceBadges((previous) =>
+      JSON.stringify(previous) === JSON.stringify(evidence)
+        ? previous
+        : evidence,
+    );
+  };
+
+  useEffect(() => {
+    if (api) {
+      refreshBadges(api.getSceneElements(), api.getAppState());
+    }
+  });
+  useEffect(() => {
+    if (evidenceTarget) {
+      evidenceDialog.current?.showModal();
+    }
+  }, [evidenceTarget]);
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await send("question", selected, question);
+      setQuestion("");
+      view.localStorage.removeItem(draftKey);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const evidence = evidenceTarget ? scene.evidence[evidenceTarget] || [] : [];
+  return (
+    <div className={styles.main}>
+      <div className={styles.canvas} ref={canvas}>
+        <Excalidraw
+          initialData={initialData}
+          onExcalidrawAPI={setApi}
+          ownerDocument={ownerDocument}
+          viewModeEnabled={finished}
+          onDrillDown={(element) =>
+            open({
+              id: element.id,
+              title: labelFor(api?.getSceneElements() ?? [], element.id),
+            })
+          }
+          onChange={(elements, state, files) => {
+            if (!finished) {
+              save({
+                ...scene,
+                format: "excalidraw",
+                elements,
+                files,
+                userChanged:
+                  compareScenes(original, elements).changed ||
+                  JSON.stringify(files) !== JSON.stringify(scene.origin.files),
+              });
+            }
+            const selection = Object.keys(state.selectedElementIds).filter(
+              (id) => state.selectedElementIds[id],
+            );
+            const element =
+              selection.length === 1
+                ? elements.find((item) => item.id === selection[0])
+                : null;
+            setSelected(
+              element?.type === "text" && element.containerId
+                ? element.containerId
+                : element?.id ?? null,
+            );
+            refreshBadges(elements, state);
+          }}
+        />
+        {badges.map((badge) => (
+          <button
+            type="button"
+            className={styles.badge}
+            key={badge.id}
+            style={{ left: badge.left, top: badge.top }}
+            aria-label={`Open details for ${badge.title}`}
+            onClick={() => open({ id: badge.id, title: badge.title })}
+          >
+            +
+          </button>
+        ))}
+        {changeOverlays.map((item) => (
+          <ChangeLabel key={item.id} item={item} />
+        ))}
+        {evidenceBadges.map((badge) => (
+          <button
+            key={badge.id}
+            type="button"
+            className={styles.evidenceBadge}
+            style={{ left: badge.left, top: badge.top }}
+            aria-label={`Evidence for ${badge.title} (${badge.count})`}
+            onClick={() => setEvidenceTarget(badge.id)}
+          >
+            <span aria-hidden="true">i</span>
+            <span>{badge.count}</span>
+          </button>
+        ))}
+      </div>
+      <aside className={styles.sidebar}>
+        <h2>Feedback</h2>
+        <p>
+          Select an item to give feedback about it. Click the canvas to give
+          feedback about this diagram. Right-click a box and choose Drill down
+          to see details.
+        </p>
+        <p>
+          <span className={styles.legendAgent}>A</span> Agent update
+          {"  "}
+          <span className={styles.legendUser}>U</span> Your edit. Both may
+          appear on a parent box.
+        </p>
+        <p>
+          Your feedback is about:{" "}
+          {selected
+            ? labelFor(api?.getSceneElements() || scene.elements, selected)
+            : "This diagram"}
+        </p>
+        <label htmlFor={`question-${key(ids)}`}>
+          Question or requested change
+        </label>
+        <textarea
+          id={`question-${key(ids)}`}
+          value={question}
+          disabled={finished}
+          onChange={(event) => {
+            setQuestion(event.target.value);
+            try {
+              view.localStorage.setItem(draftKey, event.target.value);
+            } catch (e) {
+              setError(
+                `Could not save your draft: ${
+                  e instanceof Error ? e.message : String(e)
+                }`,
+              );
+            }
+          }}
+        />
+        <button
+          type="button"
+          onClick={submit}
+          disabled={finished || busy || !question.trim()}
+        >
+          Send to agent
+        </button>
+        {error && (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        )}
+        {requests
+          .filter((request) => key(request.path) === key(ids))
+          .map((request) => (
+            <div className={styles.answers} key={request.id}>
+              <strong>
+                {request.kind === "question"
+                  ? request.question
+                  : `Drill down: ${request.targetId}`}
+              </strong>
+              <p>{request.answer || "Waiting for agent."}</p>
+            </div>
+          ))}
+      </aside>
+      {evidenceTarget && (
+        <dialog
+          className={styles.evidenceDialog}
+          ref={evidenceDialog}
+          onClose={() => setEvidenceTarget(null)}
+          aria-label="Evidence"
+        >
+          <header className={styles.evidenceHeader}>
+            <div>
+              <h2>Evidence</h2>
+              <p>
+                {labelFor(
+                  api?.getSceneElements() || scene.elements,
+                  evidenceTarget,
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEvidenceTarget(null)}
+              aria-label="Close evidence"
+            >
+              Close
+            </button>
+          </header>
+          {evidence.length ? (
+            <ul className={styles.evidenceList}>
+              {evidence.map((entry, index) => (
+                <li key={index}>
+                  <strong>{entry.label}</strong>
+                  <code>{entry.ref}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No evidence was supplied for this box.</p>
+          )}
+        </dialog>
+      )}
+    </div>
+  );
+}
+
+function App({ ownerDocument }: { ownerDocument: Document }) {
+  const view = ownerDocument.defaultView;
+  if (!view) {
+    throw new Error("The browser window is unavailable.");
+  }
+  const fragment = new URLSearchParams(view.location.hash.slice(1));
+  const token = fragment.get("t") || "";
+  const [reviewId, setReviewId] = useState(fragment.get("review") || "");
+  const review = useRef(reviewId);
+  const [state, setState] = useState<State | null>(null);
+  const stateRef = useRef<State | null>(null);
+  const [path, setPath] = useState<PathItem[]>([]);
+  const [message, setMessage] = useState("");
+  const [finished, setFinished] = useState(false);
+  const dirty = useRef(new Set<string>());
+  const staleStatus = useRef(new Set<string>());
+  const flushing = useRef<Promise<void> | null>(null);
+  const timer = useRef<number | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const client = useRef(view.crypto.randomUUID());
+
+  const api = useCallback(
+    async (route: string, body?: unknown) => {
+      const response = await view.fetch(route, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "x-annotate-token": token,
+          ...(review.current ? { "x-annotate-review": review.current } : {}),
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      return data;
+    },
+    [token, view],
+  );
+  const commitState = (next: State) => {
+    stateRef.current = next;
+    setState({ ...next });
+  };
+  const flush = useCallback(async () => {
+    if (flushing.current) {
+      await flushing.current;
+      if (!dirty.current.size) {
+        return;
+      }
+    }
+    const task = (async () => {
+      while (dirty.current.size) {
+        const sceneKey = [...dirty.current][0];
+        const current = stateRef.current?.scenes.find(
+          (item) => key(item.path) === sceneKey,
+        );
+        if (!current) {
+          throw new Error("Could not find the edited scene.");
+        }
+        const captured = structuredClone(current);
+        const saved: Scene = await api("/api/explain/scene", captured);
+        const latest = stateRef.current?.scenes.find(
+          (item) => key(item.path) === sceneKey,
+        );
+        if (!latest) {
+          throw new Error("Could not find the edited scene.");
+        }
+        latest.revision = saved.revision;
+        if (
+          hashElementsVersion(latest.elements) ===
+            hashElementsVersion(captured.elements) &&
+          JSON.stringify(latest.files) === JSON.stringify(captured.files) &&
+          latest.userChanged === captured.userChanged
+        ) {
+          dirty.current.delete(sceneKey);
+        }
+      }
+    })();
+    flushing.current = task;
+    try {
+      await task;
+    } finally {
+      if (flushing.current === task) {
+        flushing.current = null;
+      }
+    }
+  }, [api]);
+  const save = (next: Scene) => {
+    const current = stateRef.current?.scenes.find(
+      (item) => key(item.path) === key(next.path),
+    );
+    if (!current) {
+      return;
+    }
+    if (
+      current.format === "excalidraw" &&
+      hashElementsVersion(current.elements) ===
+        hashElementsVersion(next.elements) &&
+      JSON.stringify(current.files) === JSON.stringify(next.files) &&
+      current.userChanged === next.userChanged &&
+      !staleStatus.current.has(key(next.path))
+    ) {
+      return;
+    }
+    Object.assign(
+      current,
+      structuredClone({ ...next, revision: current.revision }),
+    );
+    dirty.current.add(key(next.path));
+    staleStatus.current.delete(key(next.path));
+    if (timer.current) {
+      view.clearTimeout(timer.current);
+    }
+    timer.current = view.setTimeout(() => {
+      flush().catch((e) => setMessage(`Could not save: ${e.message}`));
+    }, 500);
+  };
+  const refresh = useCallback(async () => {
+    const remote: State = await api("/api/explain/state");
+    const local = stateRef.current;
+    const normalize = (scene: Scene) => {
+      const actual = hasUserChanges(scene);
+      if (!!scene.userChanged !== actual) {
+        scene.userChanged = actual;
+        staleStatus.current.add(key(scene.path));
+      }
+    };
+    if (!local) {
+      remote.scenes.forEach(normalize);
+      commitState(remote);
+      return;
+    }
+    for (const scene of remote.scenes) {
+      if (!local.scenes.some((item) => key(item.path) === key(scene.path))) {
+        normalize(scene);
+        local.scenes.push(scene);
+      }
+    }
+    local.requests = remote.requests;
+    commitState(local);
+  }, [api]);
+
+  useEffect(() => {
+    if (!token) {
+      setMessage("This link has no access token.");
+      return;
+    }
+    let active = true;
+    let controller: AbortController | null = null;
+    const start = async () => {
+      try {
+        const meta = await api("/api/doc");
+        if (!active) {
+          return;
+        }
+        if (meta.kind !== "explain") {
+          throw new Error("This is not an explain review.");
+        }
+        review.current = meta.id;
+        setReviewId(meta.id);
+        setFinished(!!meta.result);
+        await refresh();
+        const presence = async () => {
+          while (active) {
+            try {
+              controller = new AbortController();
+              const response = await view.fetch(
+                `/api/presence?client=${encodeURIComponent(client.current)}`,
+                {
+                  headers: {
+                    "x-annotate-token": token,
+                    "x-annotate-review": review.current,
+                  },
+                  signal: controller.signal,
+                },
+              );
+              if (!response.ok || !response.body) {
+                throw new Error(`Presence HTTP ${response.status}`);
+              }
+              const reader = response.body.getReader();
+              while (active && !(await reader.read()).done) {
+                /* keep the stream open */
+              }
+            } catch (e) {
+              if (active) {
+                setMessage(
+                  `Connection lost: ${
+                    e instanceof Error ? e.message : String(e)
+                  }`,
+                );
+              }
+            }
+            if (active) {
+              await new Promise((resolve) => view.setTimeout(resolve, 2000));
+            }
+          }
+        };
+        void presence();
+      } catch (e) {
+        if (active) {
+          setMessage(e instanceof Error ? e.message : String(e));
+        }
+      }
+    };
+    void start();
+    const interval = view.setInterval(() => {
+      if (review.current) {
+        void api("/api/heartbeat", { client: client.current })
+          .then((result) => {
+            if (result.result) {
+              setFinished(true);
+            }
+          })
+          .catch((e) => setMessage(`Connection lost: ${e.message}`));
+        void refresh().catch((e) =>
+          setMessage(`Could not refresh: ${e.message}`),
+        );
+      }
+    }, 2000);
+    return () => {
+      active = false;
+      controller?.abort();
+      view.clearInterval(interval);
+    };
+  }, [api, refresh, token, view]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirty.current.size || flushing.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    view.addEventListener("beforeunload", warn);
+    return () => view.removeEventListener("beforeunload", warn);
+  }, [view]);
+  const hasDetail = path.length > 0;
+  useEffect(() => {
+    if (hasDetail) {
+      dialog.current?.showModal();
+    }
+  }, [hasDetail]);
+
+  const send = async (
+    editorPath: PathItem[],
+    kind: "question" | "drill-down",
+    targetId: string | null,
+    question = "",
+  ) => {
+    await flush();
+    await api("/api/explain/request", {
+      kind,
+      path: sceneIds(editorPath),
+      targetId,
+      question,
+    });
+    await refresh();
+  };
+  const open = async (base: PathItem[], item: PathItem) => {
+    try {
+      await flush();
+      if (
+        stateRef.current?.scenes.some(
+          (scene) => key(scene.path) === key([...sceneIds(base), item.id]),
+        )
+      ) {
+        setPath([...base, item]);
+        setMessage("");
+      } else if (finished) {
+        setMessage("Exploration is finished. New details cannot be requested.");
+      } else {
+        await api("/api/explain/request", {
+          kind: "drill-down",
+          path: sceneIds(base),
+          targetId: item.id,
+        });
+        await refresh();
+        setMessage(`Requested details for ${item.title}.`);
+      }
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const done = async () => {
+    try {
+      await flush();
+      await api("/api/explain/done", {});
+      setFinished(true);
+      setMessage("Exploration ended. This did not approve implementation.");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const root = state?.scenes.find((item) => item.path.length === 0);
+  const current = state?.scenes.find(
+    (item) => key(item.path) === key(sceneIds(path)),
+  );
+  const editor = (scene: Scene, editorPath: PathItem[]) => (
+    <Editor
+      key={key(scene.path)}
+      scene={scene}
+      path={editorPath}
+      scenes={state?.scenes || []}
+      requests={state?.requests || []}
+      save={save}
+      open={(item) => {
+        void open(editorPath, item);
+      }}
+      send={(kind, targetId, question) =>
+        send(editorPath, kind, targetId, question)
+      }
+      ownerDocument={ownerDocument}
+      draftPrefix={`annotate-explain:${reviewId}`}
+      finished={finished}
+    />
+  );
+  return (
+    <div className={styles.app}>
+      <header className={styles.header}>
+        <strong>{state?.title || "Explain"}</strong>
+        <span>Exploration only; Done does not approve implementation.</span>
+        <button
+          type="button"
+          disabled={finished || !root}
+          onClick={() => {
+            void done();
+          }}
+        >
+          Done
+        </button>
+      </header>
+      {message && (
+        <p className={styles.error} role="status">
+          {message}
+        </p>
+      )}
+      {root && editor(root, [])}
+      {path.length > 0 && current && (
+        <dialog
+          className={styles.dialog}
+          ref={dialog}
+          onClose={() => setPath([])}
+          aria-label="Diagram detail"
+        >
+          <header className={styles.modalHeader}>
+            <nav aria-label="Diagram breadcrumb">
+              <button type="button" onClick={() => setPath([])}>
+                Overview
+              </button>
+              {path.map((item, index) => (
+                <React.Fragment key={key(sceneIds(path.slice(0, index + 1)))}>
+                  <span> / </span>
+                  {index === path.length - 1 ? (
+                    <strong>{item.title}</strong>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setPath(path.slice(0, index + 1))}
+                    >
+                      {item.title}
+                    </button>
+                  )}
+                </React.Fragment>
+              ))}
+            </nav>
+            <button type="button" onClick={() => setPath([])}>
+              Close
+            </button>
+          </header>
+          {editor(current, path)}
+        </dialog>
+      )}
+    </div>
+  );
+}
+
+const rootElement = document.getElementById("root");
+if (!rootElement) {
+  throw new Error("Missing root element.");
+}
+createRoot(rootElement).render(
+  <App ownerDocument={rootElement.ownerDocument} />,
+);
