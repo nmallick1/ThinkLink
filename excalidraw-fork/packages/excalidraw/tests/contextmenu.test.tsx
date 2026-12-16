@@ -391,6 +391,34 @@ describe("contextMenu element", () => {
   });
 });
 
+describe("drill-down context menu", () => {
+  beforeAll(() => mockBoundingClientRect());
+  afterAll(() => restoreOriginalGetBoundingClientRect());
+
+  it("shows an icon and calls the host with the selected box", async () => {
+    const onDrillDown = vi.fn();
+    await render(<Excalidraw onDrillDown={onDrillDown} />);
+    const box = API.createElement({
+      type: "rectangle",
+      width: 100,
+      height: 100,
+      backgroundColor: "red",
+      fillStyle: "solid",
+    });
+    API.setElements([box]);
+
+    mouse.rightClickAt(50, 50);
+    const item = queryByTestId(UI.queryContextMenu()!, "drillDown")!;
+    expect(item.querySelector("svg path")).not.toBeNull();
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(onDrillDown).toHaveBeenCalledWith(
+        expect.objectContaining({ id: box.id }),
+      ),
+    );
+  });
+});
+
 describe("contextMenu on touch devices", () => {
   beforeEach(async () => {
     await render(<Excalidraw />);

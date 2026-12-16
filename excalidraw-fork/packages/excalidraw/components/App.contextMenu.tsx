@@ -63,7 +63,7 @@ import { actionToggleViewMode } from "../actions/actionToggleViewMode";
 import { trackEvent } from "../analytics";
 
 import { ContextMenu, CONTEXT_MENU_SEPARATOR } from "./ContextMenu";
-import { arrangeIcon } from "./icons";
+import { arrangeIcon, zoomAreaIcon } from "./icons";
 
 import type App from "./App";
 import type { ContextMenuItems } from "./ContextMenu";
@@ -278,6 +278,7 @@ export class AppContextMenu {
       options.unshift({
         name: "drillDown",
         label: "labels.drillDown",
+        icon: zoomAreaIcon,
         trackEvent: false,
         perform: () => {
           const current = this.app.scene

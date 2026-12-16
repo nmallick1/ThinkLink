@@ -442,7 +442,18 @@ function Editor({
                   ? request.question
                   : `Drill down: ${request.targetId}`}
               </strong>
-              <p>{request.answer || "Waiting for agent."}</p>
+              {request.status === "pending" && !finished ? (
+                <div>
+                  <p>Waiting for agent.</p>
+                  <div
+                    className={styles.waitingBar}
+                    role="progressbar"
+                    aria-label="Waiting for agent"
+                  />
+                </div>
+              ) : (
+                <p>{request.answer || "No reply was received."}</p>
+              )}
             </div>
           ))}
       </aside>
