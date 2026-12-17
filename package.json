@@ -1,6 +1,6 @@
 {
   "name": "thinklink",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Understand and review AI agent output with browser annotations and interactive diagrams.",
   "bin": { "thinklink": "bin/thinklink.js" },
   "files": ["bin", "lib", "templates", "ui"],
