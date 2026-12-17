@@ -89,6 +89,49 @@ test('explain requests and replies persist, reject stale scenes, and Done does n
   assert.ok(fs.existsSync(path.join(core.reviewDir(id), 'explain-original.json')));
 });
 
+test('explain-reopen chooses the latest exploration in the exact session and harness', async () => {
+  const diagram = require('../lib/explain').initialState({ version: 1, title: 'Flow', scenes: [
+    { path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 10 }] },
+  ] });
+  const open = async (session, harness, kind = 'explain') => {
+    const r = await review.openReview({ kind, explainState: kind === 'explain' ? diagram : undefined,
+      content: '# Test', session, harness, open: false });
+    const meta = review.getMeta(r.id);
+    return { ...r, meta };
+  };
+  const old = await open('same-session', 'copilot');
+  const latest = await open('same-session', 'copilot');
+  const otherSession = await open('other-session', 'copilot');
+  const otherHarness = await open('same-session', 'claude');
+  const doc = await open('same-session', 'copilot', 'doc');
+  for (const [index, item] of [old, latest, otherSession, otherHarness, doc].entries()) {
+    item.meta.createdAt = `2026-01-0${index + 1}T00:00:00.000Z`;
+    core.writeJson(path.join(core.reviewDir(item.id), 'review.json'), item.meta);
+  }
+  const uuid = '11111111-2222-4333-8444-555555555555';
+  const contextPath = cli(['path', '--request', uuid]).out.trim();
+  const event = { sessionId: 'same-session', toolArgs: { command: `node "${BIN}" path --request ${uuid}` } };
+  assert.equal(cli(['hook', 'copilot'], JSON.stringify(event)).code, 0);
+  const reopened = cli(['explain-reopen', '--context', contextPath, '--no-browser']);
+  assert.equal(reopened.code, 0, reopened.err);
+  assert.match(reopened.out, new RegExp(`Exploration ${latest.id} `));
+  assert.match(reopened.out, /Status: PENDING/);
+  core.writeJson(path.join(core.reviewDir(latest.id), 'deferred.json'), { status: 'deferred' });
+  const reconnect = spawn(process.execPath, [BIN, 'explain-reopen', '--context', contextPath], { env: process.env });
+  let output = '';
+  reconnect.stdout.on('data', data => { output += data; });
+  const completed = new Promise(resolve => reconnect.on('close', resolve));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal((await review.request(review.getMeta(latest.id), 'POST', '/api/heartbeat', { body: { client: 'reconnect-test' } })).status, 200);
+  assert.equal(await completed, 0);
+  assert.match(output, /Status: PENDING/);
+  core.writeJson(path.join(core.reviewDir(latest.id), 'result.json'), { status: 'done' });
+  assert.match(cli(['explain-reopen', '--session', 'same-session', '--harness', 'copilot', '--no-browser']).out, /Status: DONE/);
+  assert.match(cli(['explain-reopen', '--session', 'absent', '--harness', 'copilot', '--no-browser']).err, /No exploration was found/);
+  assert.match(cli(['explain-reopen', '--session', 'same-session', '--no-browser']).err, /session ID and harness/);
+  assert.match(cli(['explain-reopen', '--context', path.join(HOME, 'missing'), '--no-browser']).err, /session ID and harness/);
+});
+
 test('open + wait: approve with LGTM comment', async () => {
   const file = path.join(HOME, 'a.md');
   fs.writeFileSync(file, '# Status\n- done: x\n- left: y');

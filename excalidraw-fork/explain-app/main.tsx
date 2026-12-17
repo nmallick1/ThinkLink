@@ -16,7 +16,11 @@ import {
   convertToExcalidrawElements,
   measureText,
 } from "../packages/element/src";
-import { getFontString } from "../packages/common/src";
+import {
+  getFontString,
+  CANVAS_SEARCH_TAB,
+  DEFAULT_SIDEBAR,
+} from "../packages/common/src";
 import { Fonts } from "../packages/excalidraw/fonts";
 
 import styles from "./app.module.css";
@@ -61,12 +65,21 @@ type State = { title: string; scenes: Scene[]; requests: Request[] };
 type PathItem = { id: string; title: string };
 const key = (path: readonly string[]) => JSON.stringify(path);
 const sceneIds = (path: PathItem[]) => path.map((item) => item.id);
+const convertedScenes = new WeakMap<
+  readonly ExcalidrawElement[],
+  readonly ExcalidrawElement[]
+>();
 const sceneElements = (scene: Pick<Scene, "format" | "elements">) =>
   scene.format === "skeleton"
-    ? convertToExcalidrawElements(
-        scene.elements as Parameters<typeof convertToExcalidrawElements>[0],
-        { regenerateIds: false },
-      )
+    ? convertedScenes.get(scene.elements) ||
+      (() => {
+        const elements = convertToExcalidrawElements(
+          scene.elements as Parameters<typeof convertToExcalidrawElements>[0],
+          { regenerateIds: false },
+        );
+        convertedScenes.set(scene.elements, elements);
+        return elements;
+      })()
     : scene.elements;
 const hasUserChanges = (
   scene: Scene,
@@ -119,6 +132,13 @@ function Editor({
   ownerDocument,
   draftPrefix,
   finished,
+  active,
+  searchSources,
+  searchNavigation,
+  searchPaths,
+  navigate,
+  onQueryChange,
+  onResultsChange,
 }: {
   path: PathItem[];
   scene: Scene;
@@ -134,12 +154,45 @@ function Editor({
   ownerDocument: Document;
   draftPrefix: string;
   finished: boolean;
+  active: boolean;
+  searchSources: readonly {
+    path: readonly string[];
+    elements: readonly ExcalidrawElement[];
+  }[];
+  searchNavigation: { path: readonly string[]; index: number } | null;
+  searchPaths: readonly (readonly string[])[];
+  navigate: (path: readonly string[], index: number) => void;
+  onQueryChange: (query: string) => void;
+  onResultsChange: (paths: readonly (readonly string[])[]) => void;
 }) {
   const view = ownerDocument.defaultView;
   if (!view) {
     throw new Error("The browser window is unavailable.");
   }
   const ids = sceneIds(path);
+  const idsKey = key(ids);
+  const focusIndex =
+    searchNavigation && key(searchNavigation.path) === idsKey
+      ? searchNavigation.index
+      : null;
+  const searchScope = useMemo(
+    () => ({
+      scenes: searchSources,
+      currentPath: JSON.parse(idsKey) as string[],
+      focusIndex,
+      onNavigate: navigate,
+      onQueryChange,
+      onResultsChange,
+    }),
+    [
+      searchSources,
+      idsKey,
+      focusIndex,
+      navigate,
+      onQueryChange,
+      onResultsChange,
+    ],
+  );
   const draftKey = `${draftPrefix}:${key(ids)}`;
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -182,13 +235,33 @@ function Editor({
     return {
       elements,
       files: scene.files,
-      appState: { currentItemStrokeColor: "#d9480f" },
+      appState: {
+        currentItemStrokeColor: "#d9480f",
+        ...(focusIndex !== null
+          ? {
+              openSidebar: {
+                name: DEFAULT_SIDEBAR.name,
+                tab: CANVAS_SEARCH_TAB,
+              },
+            }
+          : {}),
+      },
     };
   });
   const [original] = useState(() =>
     structuredClone(sceneElements(scene.origin)),
   );
   const prepared = new Set(scenes.map((item) => key(item.path)));
+  const [searchAncestors, setSearchAncestors] = useState<
+    {
+      id: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      angle: number;
+    }[]
+  >([]);
 
   const refreshBadges = (
     elements: readonly ExcalidrawElement[],
@@ -198,6 +271,38 @@ function Editor({
     if (!bounds) {
       return;
     }
+    const ancestorIds = new Set(
+      searchPaths.flatMap((matchPath) =>
+        matchPath.length > ids.length &&
+        ids.every((id, index) => id === matchPath[index])
+          ? [matchPath[ids.length]]
+          : [],
+      ),
+    );
+    const ancestors = elements.flatMap((element) => {
+      if (element.isDeleted || !ancestorIds.has(element.id)) {
+        return [];
+      }
+      const position = sceneCoordsToViewportCoords(
+        { sceneX: element.x, sceneY: element.y },
+        state,
+      );
+      return [
+        {
+          id: element.id,
+          left: position.x - bounds.left,
+          top: position.y - bounds.top,
+          width: element.width * state.zoom.value,
+          height: element.height * state.zoom.value,
+          angle: element.angle,
+        },
+      ];
+    });
+    setSearchAncestors((previous) =>
+      JSON.stringify(previous) === JSON.stringify(ancestors)
+        ? previous
+        : ancestors,
+    );
     const next = elements.flatMap((element) => {
       if (element.isDeleted || !prepared.has(key([...ids, element.id]))) {
         return [];
@@ -284,6 +389,30 @@ function Editor({
     }
   });
   useEffect(() => {
+    if (!api) {
+      return;
+    }
+    const sidebar = api.getAppState().openSidebar;
+    if (
+      !active &&
+      sidebar?.name === DEFAULT_SIDEBAR.name &&
+      sidebar.tab === CANVAS_SEARCH_TAB
+    ) {
+      api.updateScene({ appState: { openSidebar: null } });
+    } else if (
+      active &&
+      focusIndex !== null &&
+      (sidebar?.name !== DEFAULT_SIDEBAR.name ||
+        sidebar.tab !== CANVAS_SEARCH_TAB)
+    ) {
+      api.updateScene({
+        appState: {
+          openSidebar: { name: DEFAULT_SIDEBAR.name, tab: CANVAS_SEARCH_TAB },
+        },
+      });
+    }
+  }, [active, api, focusIndex]);
+  useEffect(() => {
     if (evidenceTarget) {
       evidenceDialog.current?.showModal();
     }
@@ -316,6 +445,7 @@ function Editor({
             },
           }}
           onExcalidrawAPI={setApi}
+          searchScope={searchScope}
           ownerDocument={ownerDocument}
           viewModeEnabled={finished}
           onDrillDown={(element) =>
@@ -351,6 +481,21 @@ function Editor({
             refreshBadges(elements, state);
           }}
         />
+        {searchAncestors.map((item) => (
+          <div
+            key={item.id}
+            className={styles.searchAncestor}
+            data-search-ancestor={item.id}
+            style={{
+              left: item.left,
+              top: item.top,
+              width: item.width,
+              height: item.height,
+              transform: `rotate(${item.angle}rad)`,
+            }}
+            aria-hidden="true"
+          />
+        ))}
         {badges.map((badge) => (
           <button
             type="button"
@@ -514,6 +659,14 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const [path, setPath] = useState<PathItem[]>([]);
   const [message, setMessage] = useState("");
   const [finished, setFinished] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searchPaths, setSearchPaths] = useState<
+    readonly (readonly string[])[]
+  >([]);
+  const [searchNavigation, setSearchNavigation] = useState<{
+    path: readonly string[];
+    index: number;
+  } | null>(null);
   const dirty = useRef(new Set<string>());
   const staleStatus = useRef(new Set<string>());
   const flushing = useRef(false);
@@ -602,6 +755,9 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       current,
       structuredClone({ ...next, revision: current.revision }),
     );
+    if (query.trim() && stateRef.current) {
+      setState({ ...stateRef.current });
+    }
     dirty.current.add(key(next.path));
     staleStatus.current.delete(key(next.path));
     if (timer.current) {
@@ -790,6 +946,67 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const current = state?.scenes.find(
     (item) => key(item.path) === key(sceneIds(path)),
   );
+  const searchSources = useMemo(
+    () =>
+      (state?.scenes || []).map((scene) => ({
+        path: scene.path,
+        elements: sceneElements(scene),
+      })),
+    [state],
+  );
+  const currentPathKey = key(sceneIds(path));
+  const navigate = useCallback(
+    (targetPath: readonly string[], index: number) => {
+      const go = async () => {
+        if (key(targetPath) !== currentPathKey) {
+          await flush();
+        }
+        const currentState = stateRef.current;
+        if (
+          !currentState?.scenes.some(
+            (scene) => key(scene.path) === key(targetPath),
+          )
+        ) {
+          throw new Error("The matching diagram no longer exists.");
+        }
+        const nextPath: PathItem[] = [];
+        for (const id of targetPath) {
+          const parent = currentState.scenes.find(
+            (scene) => key(scene.path) === key(sceneIds(nextPath)),
+          );
+          nextPath.push({
+            id,
+            title: parent ? labelFor(sceneElements(parent), id) : id,
+          });
+        }
+        setPath(nextPath);
+        setSearchNavigation({ path: targetPath, index });
+      };
+      void go().catch((error) =>
+        setMessage(
+          `Could not open search result: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        ),
+      );
+    },
+    [currentPathKey, flush],
+  );
+  const onQueryChange = useCallback((value: string) => {
+    setQuery(value);
+    setSearchNavigation(null);
+  }, []);
+  const onResultsChange = useCallback(
+    (paths: readonly (readonly string[])[]) => {
+      const unique = [...new Set(paths.map(key))]
+        .sort()
+        .map((value) => JSON.parse(value) as string[]);
+      setSearchPaths((previous) =>
+        JSON.stringify(previous) === JSON.stringify(unique) ? previous : unique,
+      );
+    },
+    [],
+  );
   const editor = (scene: Scene, editorPath: PathItem[]) => (
     <Editor
       key={key(scene.path)}
@@ -807,6 +1024,13 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       ownerDocument={ownerDocument}
       draftPrefix={`annotate-explain:${reviewId}`}
       finished={finished}
+      active={key(sceneIds(editorPath)) === key(sceneIds(path))}
+      searchSources={searchSources}
+      searchNavigation={searchNavigation}
+      searchPaths={searchPaths}
+      navigate={navigate}
+      onQueryChange={onQueryChange}
+      onResultsChange={onResultsChange}
     />
   );
   return (

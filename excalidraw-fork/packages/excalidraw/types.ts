@@ -946,6 +946,17 @@ export interface ExcalidrawProps {
   onThemeChange?: (theme: Theme | "system") => void;
   /** Called when the host's drill-down action is selected for a shape. */
   onDrillDown?: (element: NonDeletedExcalidrawElement) => void;
+  searchScope?: {
+    scenes: readonly {
+      path: readonly string[];
+      elements: readonly ExcalidrawElement[];
+    }[];
+    currentPath: readonly string[];
+    focusIndex: number | null;
+    onNavigate: (path: readonly string[], index: number) => void;
+    onQueryChange: (query: string) => void;
+    onResultsChange: (paths: readonly (readonly string[])[]) => void;
+  };
   /**
    * note: only subscribes if the props.onIncrement is defined on initial render
    */

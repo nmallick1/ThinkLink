@@ -2,7 +2,12 @@ Show content in a local browser page. The user reviews it there, adds comments, 
 
 User arguments: {{ARGS}}
 
-If the arguments begin with `explain `, follow the Explain workflow below instead of the Markdown workflow. Do not implement the feature being explained unless the user later asks you to.
+If the arguments are exactly `explain` after trimming, reopen the latest Explain exploration for the current session:
+1. Generate a UUID and run `node "{{BIN}}" path --request <UUID>`. Use the printed path as the context path.
+2. Run `node "{{BIN}}" explain-reopen --context "<context path>"`. If no session hook is available, pass `--session "<actual session ID>" --harness "<actual harness>"` instead. Never guess either value. If no exploration exists, tell the user to provide a question with `/thinklink explain`.
+3. Tell the user the URL. If the status is `PENDING`, resume the Explain workflow at step 5 using the returned ID. If it is `DONE` or `CLOSED`, say the exploration ended and do not wait. If it is `DEFERRED`, say no decision was made and the review can be reopened later. Do not implement the explained feature.
+
+Otherwise, if the arguments begin with `explain `, follow the Explain workflow below instead of the Markdown workflow. Do not implement the feature being explained unless the user later asks you to.
 
 ## Explain workflow
 

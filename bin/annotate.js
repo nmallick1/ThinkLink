@@ -16,6 +16,8 @@ Usage:
                                          Prints APPROVED, FEEDBACK, DEFERRED, CLOSED or PENDING
   thinklink explain-open <file> [--session ID] [--harness H] [--no-browser]
                                          Open a version 1 explain diagram JSON file
+  thinklink explain-reopen [--context FILE | --session ID --harness H] [--no-browser]
+                                         Reopen the latest exploration in that session
   thinklink explain-wait <id> [--timeout S]
                                          Wait for a diagram request, Done or deferral
   thinklink explain-reply <id> <request-id> <file>
@@ -96,6 +98,25 @@ async function main() {
         sessionCwd: sessionContext.cwd, source: path.resolve(file), open: !f['no-browser'] });
       console.log(`Exploration ${r.id} is open in the browser: ${r.url}`);
       console.log(`Next, run: node "${BIN}" explain-wait ${r.id} --timeout 100`);
+      return;
+    }
+    case 'explain-reopen': {
+      const context = (typeof f.context === 'string' ? core.readJson(`${path.resolve(f.context)}.context.json`, {}) : {}) || {};
+      const session = typeof f.session === 'string' ? f.session : context.session;
+      const harness = typeof f.harness === 'string' ? f.harness : (!f.session ? context.harness : undefined);
+      if (!session || !harness) throw new Error('A real session ID and harness are required. Use --context <path from thinklink path --request UUID> with the session hook, or --session <id> --harness <name>.');
+      const latest = require('../lib/session-list').listSessions({ kind: 'explain' })
+        .find(item => item.session === session && item.harness === harness);
+      if (!latest) throw new Error('No exploration was found for this session. Use /thinklink explain followed by a question to start one.');
+      const { reopenReview, getDeferred, getResult } = require('../lib/review');
+      const r = await reopenReview(latest.id, !f['no-browser']);
+      if (!f['no-browser'] && !getResult(r.id)) {
+        const until = Date.now() + 10000;
+        while (getDeferred(r.id) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      const stopped = getResult(r.id) || getDeferred(r.id);
+      console.log(`Exploration ${r.id} is open in the browser: ${r.url}`);
+      console.log(`Status: ${stopped ? stopped.status.toUpperCase() : 'PENDING'}`);
       return;
     }
     case 'explain-wait': {

@@ -75,6 +75,7 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
     renderEnvironment,
     onChange,
     onDrillDown,
+    searchScope,
     onThemeChange,
     onIncrement,
     initialData,
@@ -222,6 +223,7 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
           renderEnvironment={renderEnvironment}
           onChange={onChange}
           onDrillDown={onDrillDown}
+          searchScope={searchScope}
           onThemeChange={onThemeChange}
           onIncrement={onIncrement}
           initialData={initialData}

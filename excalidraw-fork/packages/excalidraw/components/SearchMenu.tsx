@@ -62,6 +62,7 @@ const SEARCH_DEBOUNCE = 350;
 
 type SearchMatchItem = {
   element: ExcalidrawTextElement | ExcalidrawFrameLikeElement;
+  path: readonly string[];
   searchQuery: SearchQuery;
   index: number;
   preview: {
@@ -79,6 +80,8 @@ type SearchMatches = {
 };
 
 type SearchQuery = string & { _brand: "SearchQuery" };
+const samePath = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 
 export const SearchMenu = () => {
   const app = useApp();
@@ -100,6 +103,10 @@ export const SearchMenu = () => {
 
   const [focusIndex, setFocusIndex] = useAtom(searchItemInFocusAtom);
   const elementsMap = app.scene.getNonDeletedElementsMap();
+  const scope = app.props.searchScope;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const lastScenesRef = useRef(scope?.scenes);
 
   useEffect(() => {
     if (isSearching) {
@@ -107,6 +114,7 @@ export const SearchMenu = () => {
     }
     if (
       searchQuery !== searchedQueryRef.current ||
+      scope?.scenes !== lastScenesRef.current ||
       app.scene.getSceneNonce() !== lastSceneNonceRef.current
     ) {
       searchedQueryRef.current = null;
@@ -117,18 +125,11 @@ export const SearchMenu = () => {
         });
         searchedQueryRef.current = searchQuery;
         lastSceneNonceRef.current = app.scene.getSceneNonce();
-        setAppState({
-          searchMatches: matchItems.length
-            ? {
-                focusedId: null,
-                matches: matchItems.map((searchMatch) => ({
-                  id: searchMatch.element.id,
-                  focus: false,
-                  matchedLines: searchMatch.matchedLines,
-                })),
-              }
-            : null,
-        });
+        lastScenesRef.current = scope?.scenes;
+        scope?.onResultsChange(matchItems.map((item) => item.path));
+        if (scope?.focusIndex != null) {
+          setFocusIndex(scope.focusIndex);
+        }
       });
     }
   }, [
@@ -139,64 +140,65 @@ export const SearchMenu = () => {
     setAppState,
     setFocusIndex,
     lastSceneNonceRef,
+    scope,
   ]);
 
+  const selectItem = (index: number) => {
+    const item = searchMatches.items[index];
+    if (!item) {
+      return;
+    }
+    if (scope) {
+      scope.onNavigate(item.path, index);
+    }
+    if (!scope || samePath(item.path, scope.currentPath)) {
+      setFocusIndex(index);
+    }
+  };
   const goToNextItem = () => {
     if (searchMatches.items.length > 0) {
-      setFocusIndex((focusIndex) => {
-        if (focusIndex === null) {
-          return 0;
-        }
-
-        return (focusIndex + 1) % searchMatches.items.length;
-      });
+      selectItem(
+        focusIndex === null ? 0 : (focusIndex + 1) % searchMatches.items.length,
+      );
     }
   };
 
   const goToPreviousItem = () => {
     if (searchMatches.items.length > 0) {
-      setFocusIndex((focusIndex) => {
-        if (focusIndex === null) {
-          return 0;
-        }
-
-        return focusIndex - 1 < 0
-          ? searchMatches.items.length - 1
-          : focusIndex - 1;
-      });
+      selectItem(
+        focusIndex === null
+          ? 0
+          : (focusIndex - 1 + searchMatches.items.length) %
+              searchMatches.items.length,
+      );
     }
   };
 
   useEffect(() => {
-    setAppState((state) => {
-      if (!state.searchMatches) {
-        return null;
-      }
-
-      const focusedId =
-        focusIndex !== null
-          ? state.searchMatches?.matches[focusIndex]?.id || null
-          : null;
-
-      return {
-        searchMatches: {
-          focusedId,
-          matches: state.searchMatches.matches.map((match, index) => {
-            if (index === focusIndex) {
-              return { ...match, focus: true };
-            }
-            return { ...match, focus: false };
-          }),
-        },
-      };
+    const currentPath = scope?.currentPath || [];
+    const matches = searchMatches.items.flatMap((item, index) =>
+      samePath(item.path, currentPath)
+        ? [
+            {
+              id: item.element.id,
+              focus: index === focusIndex,
+              matchedLines: item.matchedLines,
+            },
+          ]
+        : [],
+    );
+    setAppState({
+      searchMatches: matches.length
+        ? { focusedId: matches.find((item) => item.focus)?.id || null, matches }
+        : null,
     });
-  }, [focusIndex, setAppState]);
+  }, [focusIndex, searchMatches, scope, setAppState]);
 
   useEffect(() => {
     if (searchMatches.items.length > 0 && focusIndex !== null) {
       const match = searchMatches.items[focusIndex];
 
-      if (match) {
+      if (match && samePath(match.path, scope?.currentPath || [])) {
         const zoomValue = app.state.zoom.value;
 
         const matchAsElement = newTextElement({
@@ -252,7 +254,7 @@ export const SearchMenu = () => {
         }
       }
     }
-  }, [focusIndex, searchMatches, app]);
+  }, [focusIndex, searchMatches, app, scope]);
 
   useEffect(() => {
     return () => {
@@ -263,6 +265,7 @@ export const SearchMenu = () => {
         searchMatches: null,
       });
       setIsSearching(false);
+      scopeRef.current?.onResultsChange([]);
     };
   }, [setAppState, setFocusIndex]);
 
@@ -353,6 +356,7 @@ export const SearchMenu = () => {
           icon={searchIcon}
           onChange={(value) => {
             setInputValue(value);
+            scope?.onQueryChange(value);
             setIsSearching(true);
             const searchQuery = value.trim() as SearchQuery;
             handleSearch(searchQuery, app, (matchItems, index) => {
@@ -363,18 +367,8 @@ export const SearchMenu = () => {
               setFocusIndex(index);
               searchedQueryRef.current = searchQuery;
               lastSceneNonceRef.current = app.scene.getSceneNonce();
-              setAppState({
-                searchMatches: matchItems.length
-                  ? {
-                      focusedId: null,
-                      matches: matchItems.map((searchMatch) => ({
-                        id: searchMatch.element.id,
-                        focus: false,
-                        matchedLines: searchMatch.matchedLines,
-                      })),
-                    }
-                  : null,
-              });
+              lastScenesRef.current = scope?.scenes;
+              scope?.onResultsChange(matchItems.map((item) => item.path));
 
               setIsSearching(false);
             });
@@ -423,7 +417,7 @@ export const SearchMenu = () => {
 
       <MatchList
         matches={searchMatches}
-        onItemClick={setFocusIndex}
+        onItemClick={selectItem}
         focusIndex={focusIndex}
         searchQuery={searchQuery}
       />
@@ -501,7 +495,11 @@ const MatchListBase = (props: MatchListProps) => {
           </div>
           {frameNameMatches.map((searchMatch, index) => (
             <ListItem
-              key={searchMatch.element.id + searchMatch.index}
+              key={
+                JSON.stringify(searchMatch.path) +
+                searchMatch.element.id +
+                searchMatch.index
+              }
               searchQuery={props.searchQuery}
               preview={searchMatch.preview}
               highlighted={index === props.focusIndex}
@@ -521,7 +519,11 @@ const MatchListBase = (props: MatchListProps) => {
           </div>
           {textMatches.map((searchMatch, index) => (
             <ListItem
-              key={searchMatch.element.id + searchMatch.index}
+              key={
+                JSON.stringify(searchMatch.path) +
+                searchMatch.element.id +
+                searchMatch.index
+              }
               searchQuery={props.searchQuery}
               preview={searchMatch.preview}
               highlighted={index + frameNameMatches.length === props.focusIndex}
@@ -800,23 +802,30 @@ const handleSearch = debounce(
       return;
     }
 
-    const elements = app.scene.getNonDeletedElements();
-    const texts = elements.filter((el) =>
-      isTextElement(el),
-    ) as ExcalidrawTextElement[];
+    const scope = app.props.searchScope;
+    const sources = scope
+      ? scope.scenes.map((scene) => ({
+          path: scene.path,
+          elements: samePath(scene.path, scope.currentPath)
+            ? app.scene.getNonDeletedElements()
+            : scene.elements.filter((element) => !element.isDeleted),
+        }))
+      : [{ path: [], elements: app.scene.getNonDeletedElements() }];
+    const texts = sources.flatMap(({ path, elements }) =>
+      elements.filter(isTextElement).map((element) => ({ path, element })),
+    );
+    const frames = sources.flatMap(({ path, elements }) =>
+      elements.filter(isFrameLikeElement).map((element) => ({ path, element })),
+    );
 
-    const frames = elements.filter((el) =>
-      isFrameLikeElement(el),
-    ) as ExcalidrawFrameLikeElement[];
-
-    texts.sort((a, b) => a.y - b.y);
-    frames.sort((a, b) => a.y - b.y);
+    texts.sort((a, b) => a.element.y - b.element.y);
+    frames.sort((a, b) => a.element.y - b.element.y);
 
     const textMatches: SearchMatchItem[] = [];
 
     const regex = new RegExp(escapeSpecialCharacters(searchQuery), "gi");
 
-    for (const textEl of texts) {
+    for (const { element: textEl, path } of texts) {
       let match = null;
       const text = textEl.originalText;
 
@@ -832,6 +841,7 @@ const handleSearch = debounce(
         if (matchedLines.length > 0) {
           textMatches.push({
             element: textEl,
+            path,
             searchQuery,
             preview,
             index: match.index,
@@ -843,7 +853,7 @@ const handleSearch = debounce(
 
     const frameMatches: SearchMatchItem[] = [];
 
-    for (const frame of frames) {
+    for (const { element: frame, path } of frames) {
       let match = null;
       const name = frame.name ?? getDefaultFrameName(frame);
 
@@ -860,6 +870,7 @@ const handleSearch = debounce(
         if (matchedLines.length > 0) {
           frameMatches.push({
             element: frame,
+            path,
             searchQuery,
             preview,
             index: match.index,
@@ -877,8 +888,10 @@ const handleSearch = debounce(
     const matchItems: SearchMatchItem[] = [...frameMatches, ...textMatches];
 
     const focusIndex =
-      matchItems.findIndex((matchItem) =>
-        visibleIds.has(matchItem.element.id),
+      matchItems.findIndex(
+        (matchItem) =>
+          samePath(matchItem.path, scope?.currentPath || []) &&
+          visibleIds.has(matchItem.element.id),
       ) ?? null;
 
     cb(matchItems, focusIndex);
