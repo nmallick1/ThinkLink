@@ -151,6 +151,12 @@ async function main() {
       const meta = getMeta(id);
       if (!meta || meta.kind !== 'explain') throw new Error('Explain review not found.');
       const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (body.redraw !== undefined) {
+        const ping = await request(meta, 'GET', '/api/ping');
+        if (ping.status !== 200 || ping.json.protocol !== core.DASHBOARD_PROTOCOL) {
+          throw new Error(`This dashboard needs an update for redraws. Run thinklink reopen ${id}, then send the reply again.`);
+        }
+      }
       const response = await request(meta, 'POST', '/api/explain/reply', { body: { ...body, id: requestId } });
       if (response.status !== 200) throw new Error(response.json.error || `HTTP ${response.status}`);
       console.log(`Reply sent for ${requestId}.`);

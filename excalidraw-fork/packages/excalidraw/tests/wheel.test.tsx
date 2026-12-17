@@ -119,6 +119,43 @@ describe("wheel navigation", () => {
     expect(h.state.zoom.value).toBeLessThan(zoomedIn);
   });
 
+  it("lets sidebar textareas scroll without moving the canvas", () => {
+    const textarea = document.createElement("textarea");
+    GlobalTestState.interactiveCanvas.closest(".excalidraw")!.append(textarea);
+    try {
+      const start = getViewport();
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaY: 40,
+      });
+      fireEvent(textarea, event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(getViewport()).toEqual(start);
+    } finally {
+      textarea.remove();
+    }
+  });
+
+  it("still consumes wheel input over the canvas text editor", () => {
+    const textarea = document.createElement("textarea");
+    textarea.classList.add("excalidraw-wysiwyg");
+    GlobalTestState.interactiveCanvas.closest(".excalidraw")!.append(textarea);
+    try {
+      const start = getViewport();
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaY: 40,
+      });
+      fireEvent(textarea, event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(h.state.scrollY).toBeLessThan(start.scrollY);
+    } finally {
+      textarea.remove();
+    }
+  });
+
   it("does nothing on a zoom tick at the zoom limit", () => {
     API.setAppState({ zoom: { value: getNormalizedZoom(MIN_ZOOM) } });
     const start = getViewport();

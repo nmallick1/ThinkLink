@@ -37,6 +37,11 @@ Leave space around the content, including above headings for the editor
 toolbar. Keep standalone text short or use explicit line breaks so it fits
 the canvas. Size boxes to fit their labels.
 
+The editor defaults to Architect sloppiness, Round edges and Small (16 px)
+text, including box labels. Omit these style properties to use the defaults.
+Set explicit values only when the diagram needs them, such as larger headings.
+Saved elements and explicit styles are not changed.
+
 ## Schema
 
 The agent creates a JSON object with `version: 1`, a `title`, and a `scenes` array.
@@ -86,7 +91,20 @@ displayed as text; it is not opened automatically. Do not fabricate citations.
 For a drill-down reply, `scene` is one scene object, not a complete document.
 `path` must append the target ID to the request path. Use the request's saved
 scene snapshot for context. A reply without `scene` reports an answer or error
-without changing the diagram. Question replies cannot replace existing scenes.
+without changing the diagram. Ordinary question replies are answer-only.
+
+When the user explicitly asks to redraw or change the diagram, reply with
+`{"answer":"Updated layout ready.","redraw":{...}}`. `redraw` is one complete
+skeleton scene, at the exact request path, not a document or a partial patch.
+Use `request.scene` as the starting point. Keep IDs for boxes whose nested
+details remain useful. Include the replacement scene's evidence. Do not use
+`scene` in a question reply and do not implement application code.
+
+A redraw is staged until the browser applies it. Unchanged scenes reload
+automatically. If newer edits exist, the browser offers **Reload diagram** and
+asks before replacing them. Removing boxes with nested details also requires
+confirmation; compatible details, comments and replies are retained.
+Revision checks prevent other tabs from silently overwriting newer edits.
 
 The browser saves edits as full Excalidraw elements. The agent can inspect them
 in the request snapshot and in the `stateFile` printed by `explain-wait`. Do not

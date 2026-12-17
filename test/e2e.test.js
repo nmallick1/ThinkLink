@@ -89,6 +89,34 @@ test('explain requests and replies persist, reject stale scenes, and Done does n
   assert.ok(fs.existsSync(path.join(core.reviewDir(id), 'explain-original.json')));
 });
 
+test('CLI redraw replies stage an update and the browser applies it without replacing the original file', async () => {
+  const diagram = require('../lib/explain').initialState({ version: 1, title: 'Redraw', scenes: [
+    { path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 10 }] },
+  ] });
+  const opened = await review.openReview({ kind: 'explain', explainState: diagram, content: '# Redraw', session: 'redraw-session', open: false });
+  const meta = review.getMeta(opened.id);
+  const original = fs.readFileSync(path.join(core.reviewDir(opened.id), 'explain-original.json'), 'utf8');
+  const question = await review.request(meta, 'POST', '/api/explain/request', { body: {
+    kind: 'question', path: [], targetId: null, question: 'Redraw with a vertical layout.',
+  } });
+  const file = path.join(HOME, 'redraw-reply.json');
+  fs.writeFileSync(file, JSON.stringify({ answer: 'Vertical layout ready.', redraw: {
+    path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 200 }],
+  } }));
+  const reply = cli(['explain-reply', opened.id, question.json.id, file]);
+  assert.equal(reply.code, 0, reply.err);
+  const staged = (await review.request(meta, 'GET', '/api/explain/state')).json;
+  assert.equal(staged.requests[0].redraw.status, 'pending');
+  assert.equal(staged.scenes[0].elements[0].y, 10);
+  const applied = await review.request(meta, 'POST', '/api/explain/redraw', { body: { id: question.json.id, revision: 0 } });
+  assert.equal(applied.status, 200);
+  assert.equal(applied.json.scenes[0].elements[0].y, 200);
+  assert.equal(applied.json.requests[0].redraw.status, 'applied');
+  assert.equal(fs.readFileSync(path.join(core.reviewDir(opened.id), 'explain-original.json'), 'utf8'), original);
+  await review.request(meta, 'POST', '/api/explain/done', { body: {} });
+  assert.equal((await review.request(meta, 'POST', '/api/explain/redraw', { body: { id: question.json.id, revision: 1 } })).status, 409);
+});
+
 test('explain-reopen chooses the latest exploration in the exact session and harness', async () => {
   const diagram = require('../lib/explain').initialState({ version: 1, title: 'Flow', scenes: [
     { path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 10 }] },
@@ -270,6 +298,8 @@ test('new reviews do not attach to an older dashboard protocol', async () => {
   });
   await new Promise(resolve => legacy.listen(0, '127.0.0.1', resolve));
   const port = legacy.address().port, id = core.newId('r');
+  core.mkdirp(core.reviewDir(id));
+  fs.writeFileSync(path.join(core.reviewDir(id), 'doc.md'), '# Legacy');
   core.writeJson(path.join(core.reviewDir(id), 'review.json'), {
     id, token: 'legacy-token', dashboard: 1, port, url: `http://127.0.0.1:${port}/#t=legacy-token`,
     session: 'legacy-dashboard', kind: 'doc', createdAt: new Date().toISOString(),
@@ -278,6 +308,9 @@ test('new reviews do not attach to an older dashboard protocol', async () => {
     const opened = await review.openReview({ content: '# New', session: 'new-dashboard', open: false });
     assert.notEqual(review.getMeta(opened.id).port, port);
     assert.equal((await review.request(review.getMeta(opened.id), 'GET', '/api/ping')).json.protocol, core.DASHBOARD_PROTOCOL);
+    await review.reopenReview(id, false);
+    assert.notEqual(review.getMeta(id).port, port);
+    assert.equal((await review.request(review.getMeta(id), 'GET', '/api/ping')).json.protocol, core.DASHBOARD_PROTOCOL);
   } finally { await new Promise(resolve => legacy.close(resolve)); }
 });
 

@@ -66,7 +66,7 @@ const SNAP_BACK_ANIMATION_DURATION = 250;
  * scroll constraints box */
 const SCROLL_CONSTRAINTS_SNAP_BACK_DELAY = 200;
 
-/** single source of truth for the `--right-sidebar-width` CSS variable */
+/** Default value for the `--right-sidebar-width` CSS variable. */
 export const RIGHT_SIDEBAR_WIDTH = 302;
 
 /**
@@ -523,7 +523,7 @@ export class AppViewport {
           }
         : {
             side: isRTL ? ("left" as const) : ("right" as const),
-            offset: RIGHT_SIDEBAR_WIDTH,
+            offset: this.app.props.sidebarWidth ?? RIGHT_SIDEBAR_WIDTH,
           })
     );
   };

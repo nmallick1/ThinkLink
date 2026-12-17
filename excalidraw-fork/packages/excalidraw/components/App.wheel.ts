@@ -28,7 +28,8 @@ export class AppWheel {
     const { ownerWindow } = this.app;
     return (
       event.target instanceof ownerWindow.HTMLCanvasElement ||
-      event.target instanceof ownerWindow.HTMLTextAreaElement ||
+      (event.target instanceof ownerWindow.HTMLTextAreaElement &&
+        event.target.classList.contains("excalidraw-wysiwyg")) ||
       event.target instanceof ownerWindow.HTMLIFrameElement ||
       (event.target instanceof ownerWindow.HTMLElement &&
         event.target.classList.contains(CLASSES.FRAME_NAME))

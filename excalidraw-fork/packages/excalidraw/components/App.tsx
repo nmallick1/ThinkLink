@@ -2377,7 +2377,9 @@ class App extends React.Component<AppProps, AppState> {
           ["--ui-pointerEvents" as any]: shouldBlockPointerEvents
             ? POINTER_EVENTS.disabled
             : POINTER_EVENTS.enabled,
-          ["--right-sidebar-width" as any]: `${RIGHT_SIDEBAR_WIDTH}px`,
+          ["--right-sidebar-width" as any]: `${
+            this.props.sidebarWidth ?? RIGHT_SIDEBAR_WIDTH
+          }px`,
           ["--zen-mode-transition-duration" as any]: `${ZEN_MODE_TRANSITION_DURATION}ms`,
         }}
         ref={this.excalidrawContainerRef}
@@ -4285,6 +4287,9 @@ class App extends React.Component<AppProps, AppState> {
     }
 
     this.fonts.onPropsUpdated(prevProps);
+    if (prevProps.sidebarWidth !== this.props.sidebarWidth) {
+      this.viewport.invalidateUIOffset("sidebar");
+    }
 
     // must be updated *before* state change listeners are triggered below
     if (!this._initialized && !this.state.isLoading) {

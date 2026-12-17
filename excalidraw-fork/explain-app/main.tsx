@@ -22,46 +22,28 @@ import {
   DEFAULT_SIDEBAR,
 } from "../packages/common/src";
 import { Fonts } from "../packages/excalidraw/fonts";
+import { Button } from "../packages/excalidraw/components/Button";
 
 import styles from "./app.module.css";
 import { singleFlight } from "./singleFlight";
 import { compareScenes, descendantChanges } from "./status";
+import { editorDefaults, withDiagramDefaults } from "./defaults";
+import { FeedbackSidebar, feedbackSidebarState } from "./FeedbackSidebar";
+import { useSidebarWidth } from "./SidebarResizeHandle";
+import {
+  acceptRedraw,
+  availableRedraws,
+  canAutoRedraw,
+  redrawRemovals,
+} from "./redraw";
 
-import type {
-  BinaryFiles,
-  ExcalidrawElement,
-} from "../packages/element/src/types";
+import type { Scene, Request, State } from "./types";
+import type { ExcalidrawElement } from "../packages/element/src/types";
 import type {
   AppState,
   ExcalidrawImperativeAPI,
 } from "../packages/excalidraw/types";
 
-type Evidence = Record<string, { label: string; ref: string }[]>;
-type Scene = {
-  path: string[];
-  format: "skeleton" | "excalidraw";
-  elements: readonly ExcalidrawElement[];
-  files: BinaryFiles;
-  evidence: Evidence;
-  revision: number;
-  userChanged?: boolean;
-  agentChanged?: boolean;
-  origin: {
-    format: "skeleton" | "excalidraw";
-    elements: readonly ExcalidrawElement[];
-    files: BinaryFiles;
-  };
-};
-type Request = {
-  id: string;
-  kind: string;
-  path: string[];
-  targetId: string | null;
-  question: string;
-  status: string;
-  answer?: string;
-};
-type State = { title: string; scenes: Scene[]; requests: Request[] };
 type PathItem = { id: string; title: string };
 const key = (path: readonly string[]) => JSON.stringify(path);
 const sceneIds = (path: PathItem[]) => path.map((item) => item.id);
@@ -74,7 +56,11 @@ const sceneElements = (scene: Pick<Scene, "format" | "elements">) =>
     ? convertedScenes.get(scene.elements) ||
       (() => {
         const elements = convertToExcalidrawElements(
-          scene.elements as Parameters<typeof convertToExcalidrawElements>[0],
+          withDiagramDefaults(
+            scene.elements as NonNullable<
+              Parameters<typeof convertToExcalidrawElements>[0]
+            >,
+          ),
           { regenerateIds: false },
         );
         convertedScenes.set(scene.elements, elements);
@@ -139,6 +125,11 @@ function Editor({
   navigate,
   onQueryChange,
   onResultsChange,
+  redrawIds,
+  redrawBusy,
+  reloadRedraw,
+  sidebarWidth,
+  onSidebarResize,
 }: {
   path: PathItem[];
   scene: Scene;
@@ -164,6 +155,11 @@ function Editor({
   navigate: (path: readonly string[], index: number) => void;
   onQueryChange: (query: string) => void;
   onResultsChange: (paths: readonly (readonly string[])[]) => void;
+  redrawIds: readonly string[];
+  redrawBusy: boolean;
+  reloadRedraw: (id: string) => void;
+  sidebarWidth: number;
+  onSidebarResize: (width: number) => void;
 }) {
   const view = ownerDocument.defaultView;
   if (!view) {
@@ -210,6 +206,7 @@ function Editor({
     { id: string; title: string; left: number; top: number; count: number }[]
   >([]);
   const canvas = useRef<HTMLDivElement>(null);
+  const sidebar = useSidebarWidth(canvas, sidebarWidth);
   const evidenceDialog = useRef<HTMLDialogElement>(null);
   const [initialElements] = useState(() => sceneElements(scene));
   const [initialData] = useState(() => async () => {
@@ -236,6 +233,8 @@ function Editor({
       elements,
       files: scene.files,
       appState: {
+        ...editorDefaults,
+        ...feedbackSidebarState,
         currentItemStrokeColor: "#d9480f",
         ...(focusIndex !== null
           ? {
@@ -398,7 +397,9 @@ function Editor({
       sidebar?.name === DEFAULT_SIDEBAR.name &&
       sidebar.tab === CANVAS_SEARCH_TAB
     ) {
-      api.updateScene({ appState: { openSidebar: null } });
+      api.updateScene({
+        appState: { openSidebar: feedbackSidebarState.openSidebar },
+      });
     } else if (
       active &&
       focusIndex !== null &&
@@ -447,7 +448,8 @@ function Editor({
           onExcalidrawAPI={setApi}
           searchScope={searchScope}
           ownerDocument={ownerDocument}
-          viewModeEnabled={finished}
+          sidebarWidth={sidebar.width}
+          viewModeEnabled={finished || redrawBusy}
           onDrillDown={(element) =>
             open({
               id: element.id,
@@ -455,7 +457,7 @@ function Editor({
             })
           }
           onChange={(elements, state, files) => {
-            if (!finished) {
+            if (!finished && !redrawBusy) {
               save({
                 ...scene,
                 format: "excalidraw",
@@ -480,7 +482,111 @@ function Editor({
             );
             refreshBadges(elements, state);
           }}
-        />
+        >
+          <FeedbackSidebar resize={{ ...sidebar, onResize: onSidebarResize }}>
+            <h2>Feedback</h2>
+            <p>
+              Select an item to give feedback about it. Click the canvas to give
+              feedback about this diagram. Right-click a box and choose Drill
+              down to see details.
+            </p>
+            <p>
+              <span className={styles.legendAgent}>A</span> Agent update
+              {"  "}
+              <span className={styles.legendUser}>U</span> Your edit. Both may
+              appear on a parent box.
+            </p>
+            <p>
+              Your feedback is about:{" "}
+              <strong className={styles.feedbackTarget}>
+                {selected
+                  ? labelFor(
+                      api?.getSceneElements() || scene.elements,
+                      selected,
+                    )
+                  : "This diagram"}
+              </strong>
+            </p>
+            <label htmlFor={`question-${key(ids)}`}>
+              Question or requested change
+            </label>
+            <textarea
+              id={`question-${key(ids)}`}
+              wrap="soft"
+              value={question}
+              disabled={finished || redrawBusy}
+              onChange={(event) => {
+                setQuestion(event.target.value);
+                try {
+                  view.localStorage.setItem(draftKey, event.target.value);
+                } catch (e) {
+                  setError(
+                    `Could not save your draft: ${
+                      e instanceof Error ? e.message : String(e)
+                    }`,
+                  );
+                }
+              }}
+            />
+            <Button
+              className={styles.sendFeedback}
+              onSelect={submit}
+              disabled={finished || redrawBusy || busy || !question.trim()}
+            >
+              Send to agent
+            </Button>
+            {!finished &&
+              requests.some(
+                (request) =>
+                  request.status === "pending" &&
+                  key(request.path) === key(ids),
+              ) && (
+                <div
+                  className={styles.waitingBar}
+                  role="progressbar"
+                  aria-label="Waiting for agent"
+                />
+              )}
+            {error && (
+              <p className={styles.error} role="alert">
+                {error}
+              </p>
+            )}
+            {requests
+              .filter((request) => key(request.path) === key(ids))
+              .reverse()
+              .map((request) => (
+                <div className={styles.answers} key={request.id}>
+                  <strong>
+                    {request.kind === "question"
+                      ? request.question
+                      : `Drill down: ${request.targetId}`}
+                  </strong>
+                  {request.status === "pending" && !finished ? (
+                    <p>Waiting for agent.</p>
+                  ) : (
+                    <p>{request.answer || "No reply was received."}</p>
+                  )}
+                  {redrawIds.includes(request.id) && (
+                    <div className={styles.redrawNotice} role="status">
+                      <p>
+                        Redraw ready. Reload replaces this diagram's current
+                        content. You will be warned before nested diagrams are
+                        removed.
+                      </p>
+                      <Button
+                        className={styles.sendFeedback}
+                        onSelect={() => reloadRedraw(request.id)}
+                        disabled={finished || redrawBusy}
+                      >
+                        Reload diagram
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+          </FeedbackSidebar>
+        </Excalidraw>
         {searchAncestors.map((item) => (
           <div
             key={item.id}
@@ -525,83 +631,6 @@ function Editor({
           </button>
         ))}
       </div>
-      <aside className={styles.sidebar}>
-        <h2>Feedback</h2>
-        <p>
-          Select an item to give feedback about it. Click the canvas to give
-          feedback about this diagram. Right-click a box and choose Drill down
-          to see details.
-        </p>
-        <p>
-          <span className={styles.legendAgent}>A</span> Agent update
-          {"  "}
-          <span className={styles.legendUser}>U</span> Your edit. Both may
-          appear on a parent box.
-        </p>
-        <p>
-          Your feedback is about:{" "}
-          <strong className={styles.feedbackTarget}>
-            {selected
-              ? labelFor(api?.getSceneElements() || scene.elements, selected)
-              : "This diagram"}
-          </strong>
-        </p>
-        <label htmlFor={`question-${key(ids)}`}>
-          Question or requested change
-        </label>
-        <textarea
-          id={`question-${key(ids)}`}
-          value={question}
-          disabled={finished}
-          onChange={(event) => {
-            setQuestion(event.target.value);
-            try {
-              view.localStorage.setItem(draftKey, event.target.value);
-            } catch (e) {
-              setError(
-                `Could not save your draft: ${
-                  e instanceof Error ? e.message : String(e)
-                }`,
-              );
-            }
-          }}
-        />
-        <button
-          type="button"
-          onClick={submit}
-          disabled={finished || busy || !question.trim()}
-        >
-          Send to agent
-        </button>
-        {error && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-        {requests
-          .filter((request) => key(request.path) === key(ids))
-          .map((request) => (
-            <div className={styles.answers} key={request.id}>
-              <strong>
-                {request.kind === "question"
-                  ? request.question
-                  : `Drill down: ${request.targetId}`}
-              </strong>
-              {request.status === "pending" && !finished ? (
-                <div>
-                  <p>Waiting for agent.</p>
-                  <div
-                    className={styles.waitingBar}
-                    role="progressbar"
-                    aria-label="Waiting for agent"
-                  />
-                </div>
-              ) : (
-                <p>{request.answer || "No reply was received."}</p>
-              )}
-            </div>
-          ))}
-      </aside>
       {evidenceTarget && (
         <dialog
           className={styles.evidenceDialog}
@@ -659,6 +688,12 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const [path, setPath] = useState<PathItem[]>([]);
   const [message, setMessage] = useState("");
   const [finished, setFinished] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(302);
+  const explorationFinished = useRef(false);
+  const [redrawIds, setRedrawIds] = useState<string[]>([]);
+  const [redrawBusy, setRedrawBusy] = useState(false);
+  const applyingRedraw = useRef(false);
+  const refreshSequence = useRef(0);
   const [query, setQuery] = useState("");
   const [searchPaths, setSearchPaths] = useState<
     readonly (readonly string[])[]
@@ -693,16 +728,24 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     },
     [token, view],
   );
-  const commitState = (next: State) => {
+  const commitState = useCallback((next: State) => {
     stateRef.current = next;
     setState({ ...next });
-  };
+    setPath((current) => {
+      let nextPath = current;
+      const scenePaths = new Set(next.scenes.map((scene) => key(scene.path)));
+      while (nextPath.length && !scenePaths.has(key(sceneIds(nextPath)))) {
+        nextPath = nextPath.slice(0, -1);
+      }
+      return nextPath;
+    });
+  }, []);
   const flush = useMemo(
     () =>
       singleFlight(async () => {
         flushing.current = true;
         try {
-          while (dirty.current.size) {
+          while (dirty.current.size && !applyingRedraw.current) {
             const sceneKey = [...dirty.current][0];
             const current = stateRef.current?.scenes.find(
               (item) => key(item.path) === sceneKey,
@@ -735,10 +778,19 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     [api],
   );
   const save = (next: Scene) => {
+    if (applyingRedraw.current) {
+      return;
+    }
     const current = stateRef.current?.scenes.find(
       (item) => key(item.path) === key(next.path),
     );
     if (!current) {
+      return;
+    }
+    if (current.redrawId !== next.redrawId) {
+      setMessage(
+        "The diagram was redrawn. Changes from the older view were not saved.",
+      );
       return;
     }
     if (
@@ -767,9 +819,109 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       flush().catch((e) => setMessage(`Could not save: ${e.message}`));
     }, 500);
   };
+  const adoptRedraw = useCallback(
+    (remote: State, id: string) => {
+      const local = stateRef.current;
+      if (!local) {
+        throw new Error("The current diagram is unavailable.");
+      }
+      const next = acceptRedraw(local, remote, id, dirty.current);
+      commitState(next);
+      setRedrawIds(availableRedraws(next, remote).map((item) => item.id));
+    },
+    [commitState],
+  );
+  const reloadRedraw = useCallback(
+    async (id: string, manual: boolean) => {
+      if (applyingRedraw.current) {
+        return;
+      }
+      applyingRedraw.current = true;
+      refreshSequence.current++;
+      setRedrawBusy(true);
+      try {
+        await flush();
+        if (explorationFinished.current) {
+          throw new Error("This exploration has ended.");
+        }
+        let remote: State = await api("/api/explain/state");
+        const request = remote.requests.find((item) => item.id === id);
+        const local = stateRef.current;
+        if (!request?.redraw || !local) {
+          throw new Error("The redraw is no longer available.");
+        }
+        if (!manual && !canAutoRedraw(local, remote, request, dirty.current)) {
+          return;
+        }
+        const replacement =
+          request.redraw.status === "pending"
+            ? request.redraw.scene
+            : remote.scenes.find((scene) => scene.redrawId === id);
+        if (!replacement) {
+          throw new Error(
+            "This redraw was superseded. Review the latest reply.",
+          );
+        }
+        const removed = redrawRemovals(remote.scenes, replacement);
+        const localRemoved = redrawRemovals(local.scenes, replacement);
+        const removedCount = new Set(
+          [...removed, ...localRemoved].map((scene) => key(scene.path)),
+        ).size;
+        if (
+          manual &&
+          !view.confirm(
+            `Reload this redraw? This replaces the diagram's current content, including newer edits.${
+              removedCount
+                ? ` It also removes ${removedCount} nested diagram(s) and their edits.`
+                : ""
+            } Comments and replies are kept.`,
+          )
+        ) {
+          return;
+        }
+        if (request.redraw.status === "pending") {
+          const current = remote.scenes.find(
+            (scene) => key(scene.path) === key(request.path),
+          );
+          if (!current) {
+            throw new Error("The diagram no longer exists.");
+          }
+          remote = await api("/api/explain/redraw", {
+            id,
+            revision: current.revision,
+            replace: manual,
+            removedScenes: removed.map((scene) => ({
+              path: scene.path,
+              revision: scene.revision,
+            })),
+          });
+        }
+        adoptRedraw(remote, id);
+        setMessage("");
+      } finally {
+        applyingRedraw.current = false;
+        setRedrawBusy(false);
+        if (dirty.current.size) {
+          timer.current = view.setTimeout(() => {
+            void flush().catch((e) =>
+              setMessage(`Could not save: ${e.message}`),
+            );
+          }, 500);
+        }
+      }
+    },
+    [adoptRedraw, api, flush, view],
+  );
   const refresh = useCallback(async () => {
+    if (applyingRedraw.current) {
+      return;
+    }
+    const sequence = ++refreshSequence.current;
     const remote: State = await api("/api/explain/state");
-    const local = stateRef.current;
+    if (applyingRedraw.current || sequence !== refreshSequence.current) {
+      return;
+    }
+    let local = stateRef.current;
     const normalize = (scene: Scene) => {
       const actual = hasUserChanges(scene);
       if (!!scene.userChanged !== actual) {
@@ -789,8 +941,29 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       }
     }
     local.requests = remote.requests;
+    for (const request of availableRedraws(local, remote)) {
+      if (
+        request.redraw?.status === "applied" &&
+        !flushing.current &&
+        canAutoRedraw(local, remote, request, dirty.current)
+      ) {
+        local = acceptRedraw(local, remote, request.id, dirty.current);
+      }
+    }
     commitState(local);
-  }, [api]);
+    const available = availableRedraws(local, remote);
+    setRedrawIds(available.map((request) => request.id));
+    const automatic = available.find(
+      (request) =>
+        !explorationFinished.current &&
+        request.redraw?.status === "pending" &&
+        !flushing.current &&
+        canAutoRedraw(local, remote, request, dirty.current),
+    );
+    if (automatic) {
+      await reloadRedraw(automatic.id, false);
+    }
+  }, [api, commitState, reloadRedraw]);
 
   useEffect(() => {
     if (!token) {
@@ -810,6 +983,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         }
         review.current = meta.id;
         setReviewId(meta.id);
+        explorationFinished.current = !!meta.result;
         setFinished(!!meta.result);
         await refresh();
         const presence = async () => {
@@ -860,6 +1034,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         void api("/api/heartbeat", { client: client.current })
           .then((result) => {
             if (result.result) {
+              explorationFinished.current = true;
               setFinished(true);
             }
           })
@@ -898,6 +1073,11 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     targetId: string | null,
     question = "",
   ) => {
+    if (applyingRedraw.current) {
+      throw new Error(
+        "Wait for the diagram to reload before sending feedback.",
+      );
+    }
     await flush();
     await api("/api/explain/request", {
       kind,
@@ -936,6 +1116,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     try {
       await flush();
       await api("/api/explain/done", {});
+      explorationFinished.current = true;
       setFinished(true);
       setMessage("Exploration ended. This did not approve implementation.");
     } catch (e) {
@@ -1009,7 +1190,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   );
   const editor = (scene: Scene, editorPath: PathItem[]) => (
     <Editor
-      key={key(scene.path)}
+      key={`${key(scene.path)}:${scene.redrawId || ""}`}
       scene={scene}
       path={editorPath}
       scenes={state?.scenes || []}
@@ -1031,6 +1212,15 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       navigate={navigate}
       onQueryChange={onQueryChange}
       onResultsChange={onResultsChange}
+      redrawIds={redrawIds}
+      redrawBusy={redrawBusy}
+      sidebarWidth={sidebarWidth}
+      onSidebarResize={setSidebarWidth}
+      reloadRedraw={(id) => {
+        void reloadRedraw(id, true).catch((error) =>
+          setMessage(`Could not reload diagram: ${error.message}`),
+        );
+      }}
     />
   );
   return (
@@ -1040,7 +1230,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         <span>Exploration only; Done does not approve implementation.</span>
         <button
           type="button"
-          disabled={finished || !root}
+          disabled={finished || redrawBusy || !root}
           onClick={() => {
             void done();
           }}

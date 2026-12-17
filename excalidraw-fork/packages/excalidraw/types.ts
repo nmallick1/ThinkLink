@@ -946,6 +946,8 @@ export interface ExcalidrawProps {
   onThemeChange?: (theme: Theme | "system") => void;
   /** Called when the host's drill-down action is selected for a shape. */
   onDrillDown?: (element: NonDeletedExcalidrawElement) => void;
+  /** Width of the native sidebar column in CSS pixels. Defaults to 302. */
+  sidebarWidth?: number;
   searchScope?: {
     scenes: readonly {
       path: readonly string[];
