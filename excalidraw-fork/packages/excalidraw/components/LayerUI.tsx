@@ -571,8 +571,7 @@ const LayerUI = ({
                         ),
                       ]
                     : []),
-                  ...(!appState.viewModeEnabled &&
-                  appState.openDialog?.name !== "elementLinkSelector" &&
+                  ...(appState.openDialog?.name !== "elementLinkSelector" &&
                   // hide button when sidebar docked
                   (!isSidebarDocked ||
                     appState.openSidebar?.name !== DEFAULT_SIDEBAR.name)
@@ -793,25 +792,27 @@ const LayerUI = ({
       {defaultUIEnabled && (
         <>
           <DefaultMainMenu UIOptions={UIOptions} />
-          <DefaultSidebar.Trigger
-            __fallback
-            icon={sidebarRightIcon}
-            title={capitalizeString(t("toolBar.library"))}
-            onToggle={(open) => {
-              if (open) {
-                trackEvent(
-                  "sidebar",
-                  `${DEFAULT_SIDEBAR.name} (open)`,
-                  `button (${
-                    editorInterface.formFactor === "phone"
-                      ? "mobile"
-                      : "desktop"
-                  })`,
-                );
-              }
-            }}
-            tab={DEFAULT_SIDEBAR.defaultTab}
-          />
+          {!appState.viewModeEnabled && (
+            <DefaultSidebar.Trigger
+              __fallback
+              icon={sidebarRightIcon}
+              title={capitalizeString(t("toolBar.library"))}
+              onToggle={(open) => {
+                if (open) {
+                  trackEvent(
+                    "sidebar",
+                    `${DEFAULT_SIDEBAR.name} (open)`,
+                    `button (${
+                      editorInterface.formFactor === "phone"
+                        ? "mobile"
+                        : "desktop"
+                    })`,
+                  );
+                }
+              }}
+              tab={DEFAULT_SIDEBAR.defaultTab}
+            />
+          )}
         </>
       )}
       {/* Keep supporting surfaces available to host-supplied UI, including

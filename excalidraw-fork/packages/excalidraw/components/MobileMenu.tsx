@@ -77,20 +77,16 @@ export const MobileMenu = ({
         </div>
         {/* host `<Region.Item>`s — expanded, no collapsing on phones */}
         <RegionPhoneItems area="top-right" />
-        {!appState.viewModeEnabled && (
-          <>
-            {defaultUIEnabled && (
-              <PenModeButton
-                checked={appState.penMode}
-                onChange={() => onPenModeToggle(null)}
-                title={t("toolBar.penMode")}
-                isMobile
-                penDetected={appState.penDetected}
-              />
-            )}
-            <DefaultSidebarTriggerTunnel.Out />
-          </>
+        {!appState.viewModeEnabled && defaultUIEnabled && (
+          <PenModeButton
+            checked={appState.penMode}
+            onChange={() => onPenModeToggle(null)}
+            title={t("toolBar.penMode")}
+            isMobile
+            penDetected={appState.penDetected}
+          />
         )}
+        <DefaultSidebarTriggerTunnel.Out />
         {defaultUIEnabled &&
           appState.viewModeEnabled &&
           app.isInteractionEnabled() && (

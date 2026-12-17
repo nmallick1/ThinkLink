@@ -10,13 +10,14 @@ import {
 
 import { FeedbackSidebar, feedbackSidebarState } from "./FeedbackSidebar";
 
-function Editor() {
+function Editor({ viewModeEnabled = false }: { viewModeEnabled?: boolean }) {
   const [draft, setDraft] = useState("");
   const [width, setWidth] = useState(302);
   return (
     <Excalidraw
       initialData={{ appState: feedbackSidebarState }}
       sidebarWidth={width}
+      viewModeEnabled={viewModeEnabled}
     >
       <FeedbackSidebar
         resize={{ width, minimum: 260, maximum: 800, onResize: setWidth }}
@@ -70,6 +71,7 @@ it("preserves the feedback draft when switching tabs and closing the sidebar", a
     button: 0,
     ctrlKey: false,
   });
+
   expect(ui.getByRole("textbox", { name: "Question" })).toHaveValue(
     "Keep my feedback",
   );
@@ -117,4 +119,26 @@ it("captures pointer drags, clamps the width and stops resizing on release", asy
   expect(handle.releasePointerCapture).toHaveBeenCalledWith(1);
   fireEvent.pointerMove(handle, { pointerId: 1, clientX: 500 });
   expect(handle).toHaveAttribute("aria-valuenow", "800");
+});
+
+it("keeps the native reopen icon after closing a read-only sidebar", async () => {
+  const ui = await render(<Editor viewModeEnabled />);
+  await ui.findByRole("tab", { name: "Feedback" });
+  fireEvent.click(ui.getByTestId("sidebar-close"));
+  const trigger = await ui.findByRole("button", {
+    name: "Feedback, search and library",
+  });
+  fireEvent.click(trigger);
+  expect(await ui.findByRole("tab", { name: "Feedback" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(window.h.state.viewModeEnabled).toBe(true);
+});
+
+it("keeps the editor's fallback Library trigger hidden in read-only mode", async () => {
+  const ui = await render(<Excalidraw viewModeEnabled />);
+  expect(
+    ui.container.querySelector(".sidebar-trigger__label-element"),
+  ).toBeNull();
 });

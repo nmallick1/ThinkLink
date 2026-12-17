@@ -248,6 +248,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.answerSeparator {
+  margin: 0 0 12px;
+  border: 0;
+  border-top: 1px solid var(--default-border-color);
+}
 .redrawNotice {
   display: grid;
   gap: 8px;

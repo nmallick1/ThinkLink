@@ -555,8 +555,9 @@ function Editor({
             {requests
               .filter((request) => key(request.path) === key(ids))
               .reverse()
-              .map((request) => (
+              .map((request, index) => (
                 <div className={styles.answers} key={request.id}>
+                  {index === 1 && <hr className={styles.answerSeparator} />}
                   <strong>
                     {request.kind === "question"
                       ? request.question
