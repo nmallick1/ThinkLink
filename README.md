@@ -12,6 +12,22 @@ Use the smile button in a comment or the overall comment to insert a common emoj
 
 The comment pane appears when you select text or have comments. Otherwise, the document uses the available width. A compact overall-comment field stays below the document. **Request changes** appears only after feedback, an edit or a screenshot is added. Screenshot upload status and errors remain visible when needed; routine instructions stay in tooltips.
 
+## ThinkLink, explained by ThinkLink
+
+If you can understand what this repo does by looking at this diagram, ThinkLink is for you.
+
+We asked:
+
+> `/thinklink explain Help me understand this entire repo, logical flowchart, decisions made, different components in use etc`
+
+**Overview**
+
+[![ThinkLink repository overview diagram](docs/images/thinklink-repo-overview.png)](docs/images/thinklink-repo-overview.png)
+
+And drilled down into the hook adapter:
+
+[![Plan interception and re-entry diagram](docs/images/thinklink-hook-drill-down.png)](docs/images/thinklink-hook-drill-down.png)
+
 ## Referenced files
 
 Local `.md` paths become inline expand buttons. They start collapsed; the file is read only when opened. Local PNG, JPEG, GIF and WebP files display immediately. Paths can be Markdown links, inline code, quoted paths, or bare paths without spaces. Use backticks, quotes or `<...>` link targets for paths with spaces. Paths inside fenced code blocks remain examples, not embeds. Remote URLs, network paths and other file types are not loaded.
