@@ -5,10 +5,13 @@
   margin: 0;
   font-family: system-ui, sans-serif;
 }
-.app {
+.app:global(.excalidraw) {
   height: 100%;
   display: flex;
   flex-direction: column;
+  background: var(--island-bg-color);
+  color: var(--text-primary-color);
+  user-select: text;
 }
 .header,
 .modalHeader {
@@ -16,10 +19,23 @@
   gap: 12px;
   align-items: center;
   padding: 10px 16px;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--default-border-color);
+  flex-shrink: 0;
 }
 .header span {
   flex: 1;
+}
+.doneButton {
+  --button-width: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.doneButton:global(.excalidraw-button),
+.sendFeedback:global(.excalidraw-button) {
+  --button-border: var(--color-border-outline);
+  --button-hover-border: var(--color-on-surface);
+  --button-active-border: var(--color-primary);
+  border-width: 2px;
 }
 .main {
   display: flex;
@@ -220,9 +236,11 @@
   max-width: none;
   max-height: none;
   padding: 0;
-  border: 1px solid #bbb;
+  border: 1px solid var(--color-border-outline);
   border-radius: 8px;
   overflow: hidden;
+  background: var(--island-bg-color);
+  color: var(--text-primary-color);
 }
 .dialog[open] {
   display: flex;
@@ -236,12 +254,12 @@
 }
 .modalHeader nav button {
   border: 0;
-  color: #5146aa;
+  color: var(--color-primary);
   background: none;
   cursor: pointer;
 }
 .error {
-  color: #a00000;
+  color: var(--color-danger-hover);
   white-space: pre-wrap;
 }
 .answers {
@@ -261,6 +279,12 @@
   border: 1px solid var(--default-border-color);
   border-radius: 8px;
   background: var(--color-surface-primary-container);
+}
+.waitingStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .waitingBar {
   flex-shrink: 0;

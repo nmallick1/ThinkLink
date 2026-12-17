@@ -42,6 +42,7 @@ import type { ExcalidrawElement } from "../packages/element/src/types";
 import type {
   AppState,
   ExcalidrawImperativeAPI,
+  ExcalidrawProps,
 } from "../packages/excalidraw/types";
 
 type PathItem = { id: string; title: string };
@@ -117,7 +118,7 @@ function Editor({
   send,
   ownerDocument,
   draftPrefix,
-  finished,
+  closed,
   active,
   searchSources,
   searchNavigation,
@@ -130,6 +131,8 @@ function Editor({
   reloadRedraw,
   sidebarWidth,
   onSidebarResize,
+  theme,
+  onThemeChange,
 }: {
   path: PathItem[];
   scene: Scene;
@@ -144,7 +147,7 @@ function Editor({
   ) => Promise<void>;
   ownerDocument: Document;
   draftPrefix: string;
-  finished: boolean;
+  closed: boolean;
   active: boolean;
   searchSources: readonly {
     path: readonly string[];
@@ -160,6 +163,8 @@ function Editor({
   reloadRedraw: (id: string) => void;
   sidebarWidth: number;
   onSidebarResize: (width: number) => void;
+  theme: AppState["theme"];
+  onThemeChange: NonNullable<ExcalidrawProps["onThemeChange"]>;
 }) {
   const view = ownerDocument.defaultView;
   if (!view) {
@@ -449,7 +454,9 @@ function Editor({
           searchScope={searchScope}
           ownerDocument={ownerDocument}
           sidebarWidth={sidebar.width}
-          viewModeEnabled={finished || redrawBusy}
+          theme={theme}
+          onThemeChange={onThemeChange}
+          viewModeEnabled={closed || redrawBusy}
           onDrillDown={(element) =>
             open({
               id: element.id,
@@ -457,7 +464,7 @@ function Editor({
             })
           }
           onChange={(elements, state, files) => {
-            if (!finished && !redrawBusy) {
+            if (!closed && !redrawBusy) {
               save({
                 ...scene,
                 format: "excalidraw",
@@ -514,7 +521,7 @@ function Editor({
               id={`question-${key(ids)}`}
               wrap="soft"
               value={question}
-              disabled={finished || redrawBusy}
+              disabled={closed || redrawBusy}
               onChange={(event) => {
                 setQuestion(event.target.value);
                 try {
@@ -531,21 +538,24 @@ function Editor({
             <Button
               className={styles.sendFeedback}
               onSelect={submit}
-              disabled={finished || redrawBusy || busy || !question.trim()}
+              disabled={closed || redrawBusy || busy || !question.trim()}
             >
               Send to agent
             </Button>
-            {!finished &&
+            {!closed &&
               requests.some(
                 (request) =>
                   request.status === "pending" &&
                   key(request.path) === key(ids),
               ) && (
-                <div
-                  className={styles.waitingBar}
-                  role="progressbar"
-                  aria-label="Waiting for agent"
-                />
+                <div className={styles.waitingStatus} role="status">
+                  <p>Waiting for agent.</p>
+                  <div
+                    className={styles.waitingBar}
+                    role="progressbar"
+                    aria-label="Waiting for agent"
+                  />
+                </div>
               )}
             {error && (
               <p className={styles.error} role="alert">
@@ -563,9 +573,7 @@ function Editor({
                       ? request.question
                       : `Drill down: ${request.targetId}`}
                   </strong>
-                  {request.status === "pending" && !finished ? (
-                    <p>Waiting for agent.</p>
-                  ) : (
+                  {(request.status !== "pending" || closed) && (
                     <p>{request.answer || "No reply was received."}</p>
                   )}
                   {redrawIds.includes(request.id) && (
@@ -578,7 +586,7 @@ function Editor({
                       <Button
                         className={styles.sendFeedback}
                         onSelect={() => reloadRedraw(request.id)}
-                        disabled={finished || redrawBusy}
+                        disabled={closed || redrawBusy}
                       >
                         Reload diagram
                       </Button>
@@ -689,8 +697,30 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const [path, setPath] = useState<PathItem[]>([]);
   const [message, setMessage] = useState("");
   const [finished, setFinished] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(302);
+  const [closed, setClosed] = useState(false);
   const explorationFinished = useRef(false);
+  const statusSequence = useRef(0);
+  const syncStatus = useCallback((result: { status: string } | null) => {
+    statusSequence.current++;
+    explorationFinished.current = !!result;
+    setFinished(!!result);
+    setClosed(!!result && result.status !== "done");
+  }, []);
+  const [sidebarWidth, setSidebarWidth] = useState(302);
+  const [theme, setTheme] = useState<AppState["theme"]>("light");
+  const onThemeChange = useCallback<
+    NonNullable<ExcalidrawProps["onThemeChange"]>
+  >(
+    (nextTheme) =>
+      setTheme(
+        nextTheme === "system"
+          ? view.matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"
+          : nextTheme,
+      ),
+    [view],
+  );
   const [redrawIds, setRedrawIds] = useState<string[]>([]);
   const [redrawBusy, setRedrawBusy] = useState(false);
   const applyingRedraw = useRef(false);
@@ -842,8 +872,8 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       setRedrawBusy(true);
       try {
         await flush();
-        if (explorationFinished.current) {
-          throw new Error("This exploration has ended.");
+        if (explorationFinished.current && !manual) {
+          return;
         }
         let remote: State = await api("/api/explain/state");
         const request = remote.requests.find((item) => item.id === id);
@@ -880,6 +910,10 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         ) {
           return;
         }
+        if (explorationFinished.current) {
+          await api("/api/explain/resume", {});
+          syncStatus(null);
+        }
         if (request.redraw.status === "pending") {
           const current = remote.scenes.find(
             (scene) => key(scene.path) === key(request.path),
@@ -911,7 +945,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         }
       }
     },
-    [adoptRedraw, api, flush, view],
+    [adoptRedraw, api, flush, syncStatus, view],
   );
   const refresh = useCallback(async () => {
     if (applyingRedraw.current) {
@@ -984,8 +1018,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         }
         review.current = meta.id;
         setReviewId(meta.id);
-        explorationFinished.current = !!meta.result;
-        setFinished(!!meta.result);
+        syncStatus(meta.result || null);
         await refresh();
         const presence = async () => {
           while (active) {
@@ -1032,11 +1065,11 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     void start();
     const interval = view.setInterval(() => {
       if (review.current) {
+        const sequence = statusSequence.current;
         void api("/api/heartbeat", { client: client.current })
           .then((result) => {
-            if (result.result) {
-              explorationFinished.current = true;
-              setFinished(true);
+            if (sequence === statusSequence.current) {
+              syncStatus(result.result || null);
             }
           })
           .catch((e) => setMessage(`Connection lost: ${e.message}`));
@@ -1050,7 +1083,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       controller?.abort();
       view.clearInterval(interval);
     };
-  }, [api, refresh, token, view]);
+  }, [api, refresh, syncStatus, token, view]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (dirty.current.size || flushing.current) {
@@ -1079,6 +1112,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         "Wait for the diagram to reload before sending feedback.",
       );
     }
+    const wasFinished = explorationFinished.current;
     await flush();
     await api("/api/explain/request", {
       kind,
@@ -1086,7 +1120,13 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       targetId,
       question,
     });
+    syncStatus(null);
     await refresh();
+    setMessage(
+      wasFinished
+        ? "Question saved. Run /thinklink explain in the agent session to resume replies."
+        : "",
+    );
   };
   const open = async (base: PathItem[], item: PathItem) => {
     try {
@@ -1098,16 +1138,18 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       ) {
         setPath([...base, item]);
         setMessage("");
-      } else if (finished) {
-        setMessage("Exploration is finished. New details cannot be requested.");
+      } else if (closed) {
+        setMessage("Exploration is closed. New details cannot be requested.");
       } else {
-        await api("/api/explain/request", {
-          kind: "drill-down",
-          path: sceneIds(base),
-          targetId: item.id,
-        });
-        await refresh();
-        setMessage(`Requested details for ${item.title}.`);
+        const wasFinished = explorationFinished.current;
+        await send(base, "drill-down", item.id);
+        setMessage(
+          `Requested details for ${item.title}.${
+            wasFinished
+              ? " Run /thinklink explain in the agent session to resume replies."
+              : ""
+          }`,
+        );
       }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
@@ -1116,10 +1158,11 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
   const done = async () => {
     try {
       await flush();
-      await api("/api/explain/done", {});
-      explorationFinished.current = true;
-      setFinished(true);
-      setMessage("Exploration ended. This did not approve implementation.");
+      const result = await api("/api/explain/done", {});
+      syncStatus(result);
+      setMessage(
+        "Exploration paused. You can keep editing. Run /thinklink explain to resume the agent. This did not approve implementation.",
+      );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
     }
@@ -1205,7 +1248,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       }
       ownerDocument={ownerDocument}
       draftPrefix={`annotate-explain:${reviewId}`}
-      finished={finished}
+      closed={closed}
       active={key(sceneIds(editorPath)) === key(sceneIds(path))}
       searchSources={searchSources}
       searchNavigation={searchNavigation}
@@ -1217,6 +1260,8 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       redrawBusy={redrawBusy}
       sidebarWidth={sidebarWidth}
       onSidebarResize={setSidebarWidth}
+      theme={theme}
+      onThemeChange={onThemeChange}
       reloadRedraw={(id) => {
         void reloadRedraw(id, true).catch((error) =>
           setMessage(`Could not reload diagram: ${error.message}`),
@@ -1225,19 +1270,23 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
     />
   );
   return (
-    <div className={styles.app}>
+    <div
+      className={`excalidraw ${styles.app}${
+        theme === "dark" ? " theme--dark" : ""
+      }`}
+    >
       <header className={styles.header}>
         <strong>{state?.title || "Explain"}</strong>
         <span>Exploration only; Done does not approve implementation.</span>
-        <button
-          type="button"
+        <Button
+          className={styles.doneButton}
           disabled={finished || redrawBusy || !root}
-          onClick={() => {
+          onSelect={() => {
             void done();
           }}
         >
           Done
-        </button>
+        </Button>
       </header>
       {message && (
         <p className={styles.error} role="status">

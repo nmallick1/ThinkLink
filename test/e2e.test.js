@@ -89,6 +89,71 @@ test('explain requests and replies persist, reject stale scenes, and Done does n
   assert.ok(fs.existsSync(path.join(core.reviewDir(id), 'explain-original.json')));
 });
 
+test('Done keeps diagrams editable and reopening or a new request resumes the exploration', async () => {
+  const diagram = require('../lib/explain').initialState({ version: 1, title: 'Completed edits', scenes: [
+    { path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 10 }] },
+    { path: ['step'], format: 'skeleton', elements: [{ id: 'detail', type: 'rectangle', x: 20, y: 20 }] },
+  ] });
+  const opened = await review.openReview({ kind: 'explain', explainState: diagram, content: '# Completed edits', session: 'completed-edits', open: false });
+  let meta = review.getMeta(opened.id);
+  const original = fs.readFileSync(path.join(core.reviewDir(opened.id), 'explain-original.json'), 'utf8');
+  const result = await review.request(meta, 'POST', '/api/explain/done', { body: {} });
+  assert.equal(result.json.status, 'done');
+  const scene = { ...diagram.scenes[0], format: 'excalidraw', userChanged: true,
+    elements: [{ id: 'step', type: 'rectangle', x: 100, y: 10 }] };
+  const saved = await review.request(meta, 'POST', '/api/explain/scene', { body: scene });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.revision, 1);
+  assert.equal((await review.request(meta, 'POST', '/api/explain/scene', { body: scene })).status, 409);
+  assert.deepEqual((await review.request(meta, 'GET', '/api/explain/next')).json, result.json);
+  assert.equal((await review.request(meta, 'POST', '/api/explain/request', { body: {} })).status, 400);
+  assert.deepEqual(review.getResult(opened.id), result.json, 'invalid requests must not resume the exploration');
+  await review.reopenReview(opened.id, false);
+  meta = review.getMeta(opened.id);
+  const reopened = (await review.request(meta, 'GET', '/api/explain/state')).json;
+  assert.equal(reopened.scenes[0].elements[0].x, 100);
+  const detail = { ...reopened.scenes[1], format: 'excalidraw', userChanged: true,
+    elements: [{ id: 'detail', type: 'rectangle', x: 200, y: 20 }] };
+  assert.equal((await review.request(meta, 'POST', '/api/explain/scene', { body: detail })).status, 200);
+  assert.equal(review.getResult(opened.id), null);
+  assert.equal((await review.request(meta, 'GET', '/api/explain/next')).json.status, 'pending');
+  await review.request(meta, 'POST', '/api/explain/done', { body: {} });
+  const question = await review.request(meta, 'POST', '/api/explain/request', { body: {
+    kind: 'question', path: [], targetId: null, question: 'Clarify the saved change.',
+  } });
+  assert.equal(question.status, 200);
+  assert.equal(review.getResult(opened.id), null);
+  assert.equal((await review.request(meta, 'GET', '/api/explain/next')).json.request.id, question.json.id);
+  assert.equal(question.json.scene.elements[0].x, 100);
+  assert.match(cli(['explain-wait', opened.id, '--timeout', '1']).out, /^REQUEST/);
+  await review.request(meta, 'POST', '/api/explain/done', { body: {} });
+  assert.equal((await review.request(meta, 'POST', '/api/explain/reply', { body: {
+    id: question.json.id, answer: 'The saved change moves the box.',
+    redraw: { path: [], format: 'skeleton',
+      elements: [{ id: 'step', type: 'rectangle', x: 100, y: 40 }] },
+  } })).status, 200, 'a reply already in progress is accepted while paused');
+  assert.equal((await review.request(meta, 'POST', '/api/explain/redraw', { body: {
+    id: question.json.id, revision: 1, replace: true, removedScenes: [],
+  } })).status, 200, 'a confirmed redraw remains available after Done');
+  const drill = await review.request(meta, 'POST', '/api/explain/request', { body: {
+    kind: 'drill-down', path: ['step'], targetId: 'detail',
+  } });
+  assert.equal(drill.status, 200);
+  assert.equal((await review.request(meta, 'POST', '/api/explain/reply', { body: {
+    id: drill.json.id, answer: 'More detail.', scene: {
+      path: ['step', 'detail'], format: 'skeleton', elements: [],
+    },
+  } })).status, 200);
+  assert.equal((await review.request(meta, 'GET', '/api/explain/state')).json.scenes.length, 3);
+  await review.request(meta, 'POST', '/api/close', { body: { reason: 'Closed explicitly.' } });
+  await review.reopenReview(opened.id, false);
+  assert.equal(review.getResult(opened.id).status, 'closed');
+  for (const route of ['scene', 'request', 'reply', 'redraw', 'resume']) {
+    assert.equal((await review.request(meta, 'POST', `/api/explain/${route}`, { body: {} })).status, 409, 'explicitly closed explorations stay closed');
+  }
+  assert.equal(fs.readFileSync(path.join(core.reviewDir(opened.id), 'explain-original.json'), 'utf8'), original);
+});
+
 test('CLI redraw replies stage an update and the browser applies it without replacing the original file', async () => {
   const diagram = require('../lib/explain').initialState({ version: 1, title: 'Redraw', scenes: [
     { path: [], format: 'skeleton', elements: [{ id: 'step', type: 'rectangle', x: 10, y: 10 }] },
@@ -154,7 +219,8 @@ test('explain-reopen chooses the latest exploration in the exact session and har
   assert.equal(await completed, 0);
   assert.match(output, /Status: PENDING/);
   core.writeJson(path.join(core.reviewDir(latest.id), 'result.json'), { status: 'done' });
-  assert.match(cli(['explain-reopen', '--session', 'same-session', '--harness', 'copilot', '--no-browser']).out, /Status: DONE/);
+  assert.match(cli(['explain-reopen', '--session', 'same-session', '--harness', 'copilot', '--no-browser']).out, /Status: PENDING/);
+  assert.equal(review.getResult(latest.id), null);
   assert.match(cli(['explain-reopen', '--session', 'absent', '--harness', 'copilot', '--no-browser']).err, /No exploration was found/);
   assert.match(cli(['explain-reopen', '--session', 'same-session', '--no-browser']).err, /session ID and harness/);
   assert.match(cli(['explain-reopen', '--context', path.join(HOME, 'missing'), '--no-browser']).err, /session ID and harness/);

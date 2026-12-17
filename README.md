@@ -61,10 +61,10 @@ Existing reviews and settings remain in `~/.annotate`, and `ANNOTATE_*` environm
 
 - **Plan mode**: when the agent exits plan mode, the review page opens. Done with no comments, or with "LGTM", "looks good", "ship it", and similar, approves the plan. Anything else returns your feedback, and the agent revises the plan. The next review shows a diff against the previous plan.
 - **`/thinklink <request>`**: the agent answers in Markdown and opens the answer for review. Example: `/thinklink show me what is done and what remains`.
-- **`/thinklink explain <question>`**: the agent chooses a diagram type and layout suited to the explanation and opens an editable, evidence-backed diagram. It prepares detail scenes when they add useful context. Right-click a box for **Drill down**, or use its **+** if the detail exists. Details open in a modal with breadcrumbs. Use a box's evidence badge to view citations, or select it to send a targeted question to the agent. Agent replies appear beside the diagram. **Done ends exploration; it does not approve implementation.**
+- **`/thinklink explain <question>`**: the agent chooses a diagram type and layout suited to the explanation and opens an editable, evidence-backed diagram. It prepares detail scenes when they add useful context. Right-click a box for **Drill down**, or use its **+** if the detail exists. Details open in a modal with breadcrumbs. Use a box's evidence badge to view citations, or select it to send a targeted question to the agent. Agent replies appear beside the diagram. **Done pauses the current exploration wait; it does not approve implementation.**
 
   Use Ctrl+F to search text across all existing levels. Parent boxes highlight matches in their details. Select a result, or use the previous and next buttons, to open it. Levels not yet created are not searched.
-- **`/thinklink explain`**: reopen the latest exploration from the current agent session. If it has ended, it opens read-only.
+- **`/thinklink explain`**: reopen and resume the latest exploration from the current agent session, including after **Done**. Drawings, comments and replies are retained. You can keep editing and autosaving after Done. A new question or drill-down resumes requests; run `/thinklink explain` in the agent session to resume replies.
 - **`/thinklink`** (no arguments): the agent repeats its last reply word for word and opens it. It reads no logs or session files.
 - **`/thinklink off` / `on` / `status`**: turn the plan-mode intercept off or on for this folder. `ANNOTATE_OFF=1` turns it off everywhere.
 
