@@ -30,7 +30,8 @@ Usage:
 Environment:
   ANNOTATE_BROWSER=none|<command>  Do not open a browser, or use this browser command
   ANNOTATE_OFF=1                   Turn off plan reviews everywhere
-  ANNOTATE_HOME=<dir>              Data folder (default ~/.annotate)`;
+  THINKLINK_HOME=<dir>             Data folder (default ~/.thinklink)
+  ANNOTATE_HOME=<dir>              Legacy data folder override`;
 
 function flags(argv) {
   const out = { _: [] };

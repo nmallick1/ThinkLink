@@ -107,7 +107,7 @@ The wait message:
 - The server binds only to 127.0.0.1, with a token in each URL and Host and Origin checks.
 - All Markdown is escaped, and no raw HTML is rendered.
 - The only network traffic is to localhost. The tool sends no telemetry.
-- Images and reviews are stored under `~/.annotate/reviews/<id>`, with user-only permissions.
+- Images and reviews are stored under `~/.thinklink/reviews/<id>`, with user-only permissions.
 
 ## 9. Tests
 - Unit tests: the decision rules (F10), the feedback format (F11) and the Markdown escaping.

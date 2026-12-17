@@ -1,8 +1,26 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
 const core = require('../lib/core');
 const { render, fileReferences, sourceProjection, sourceWithoutMarkers, editProjection } = require('../ui/shared');
+
+test('data directory defaults to thinklink and honors explicit overrides', () => {
+  const previous = { thinklink: process.env.THINKLINK_HOME, annotate: process.env.ANNOTATE_HOME };
+  try {
+    delete process.env.THINKLINK_HOME;
+    delete process.env.ANNOTATE_HOME;
+    assert.equal(core.home(), path.join(os.homedir(), '.thinklink'));
+    process.env.ANNOTATE_HOME = path.join(os.tmpdir(), 'legacy-data');
+    assert.equal(core.home(), process.env.ANNOTATE_HOME);
+    process.env.THINKLINK_HOME = path.join(os.tmpdir(), 'thinklink-data');
+    assert.equal(core.home(), process.env.THINKLINK_HOME);
+  } finally {
+    if (previous.thinklink === undefined) delete process.env.THINKLINK_HOME; else process.env.THINKLINK_HOME = previous.thinklink;
+    if (previous.annotate === undefined) delete process.env.ANNOTATE_HOME; else process.env.ANNOTATE_HOME = previous.annotate;
+  }
+});
 
 test('local file references preserve text and formatting, and exclude code blocks and remote paths', () => {
   const markdown = '**Read details.md** and `C:\\My Files\\notes.md`.\n\n[More](<docs/more%20info.md#section>) ![Shot](images/test.png)\n\nhttps://example.com/remote.md\n\n`\\\\server\\share\\hidden.md`\n\n[unsafe](javascript:bad.md)\n\n```md\nnot-a-reference.md\n```';

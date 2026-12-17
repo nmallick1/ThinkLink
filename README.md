@@ -46,7 +46,9 @@ node bin\thinklink.js uninstall
 
 Run these commands from a source checkout. The npm package is not published yet.
 
-Existing reviews and settings remain in `~/.annotate`, and `ANNOTATE_*` environment variables remain supported. An earlier `/annotate` command is left in place for compatibility. The Copilot hook keeps its existing `annotate.json` filename so an upgrade does not create duplicate plan reviews.
+Reviews and settings use `~/.thinklink`. `THINKLINK_HOME` overrides this location; the legacy `ANNOTATE_HOME` override remains supported when `THINKLINK_HOME` is not set. An earlier `/annotate` command is left in place for compatibility. The Copilot hook keeps its existing `annotate.json` filename so an upgrade does not create duplicate plan reviews.
+
+The new default does not automatically move older `~/.annotate` data. To keep using it without moving files, set `ANNOTATE_HOME` to that folder. Existing review metadata can contain absolute file paths, so renaming the folder alone can break those references.
 
 | App | Plan-mode intercept | `/thinklink` command | Files written |
 |---|---|---|---|
@@ -78,11 +80,11 @@ The dashboard stops after its idle limit but keeps pending reviews; `reopen` sta
 
 ## Settings
 
-`~/.annotate/config.json` (all optional): `maxRetries`, `hookBudgetSec`, `heartbeatLossSec`, `closeGraceSec`, `idleExitSec`, `keepDays`, `approvalPhrases`.
+`~/.thinklink/config.json` (all optional): `maxRetries`, `hookBudgetSec`, `heartbeatLossSec`, `closeGraceSec`, `idleExitSec`, `keepDays`, `approvalPhrases`.
 
-Environment: `ANNOTATE_HOME` (data folder), `ANNOTATE_BROWSER` (`none`, `print`, `vscode`, or a browser command), `ANNOTATE_OFF=1`.
+Environment: `THINKLINK_HOME` (data folder; `ANNOTATE_HOME` is a legacy fallback), `ANNOTATE_BROWSER` (`none`, `print`, `vscode`, or a browser command), `ANNOTATE_OFF=1`.
 
-Reviews older than 7 days are deleted from `~/.annotate/reviews`.
+Reviews older than 7 days are deleted from `~/.thinklink/reviews`.
 
 ### Explain editor
 

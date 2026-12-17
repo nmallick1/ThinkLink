@@ -10,7 +10,7 @@ const { spawnSync, spawn } = require('node:child_process');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'annotate-test-'));
 const COPILOT_HOME = path.join(HOME, 'copilot');
-process.env.ANNOTATE_HOME = path.join(HOME, 'data');
+process.env.THINKLINK_HOME = path.join(HOME, 'data');
 process.env.ANNOTATE_BROWSER = 'none';
 process.env.COPILOT_HOME = COPILOT_HOME;
 const BIN = path.join(__dirname, '..', 'bin', 'thinklink.js');
@@ -603,6 +603,29 @@ test('installer is idempotent and uninstall removes only our entries', () => {
     assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
     assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'annotate.md')));
   } finally { process.env.COPILOT_HOME = saved; }
+});
+
+test('reopening a legacy URL selects the review instead of the shared dashboard owner', async () => {
+  const diagram = require('../lib/explain').initialState({ version: 1, title: 'Reopen target', scenes: [
+    { path: [], format: 'skeleton', elements: [{ id: 'box', type: 'rectangle', x: 10, y: 10 }] },
+  ] });
+  const owner = await review.openReview({ content: '# Dashboard owner', session: 'url-owner', open: false });
+  const target = await review.openReview({ kind: 'explain', explainState: diagram, content: '# Target', session: 'url-target', open: false });
+  const meta = review.getMeta(target.id);
+  assert.equal(review.getMeta(owner.id).port, meta.port);
+  const ping = await review.request(meta, 'GET', '/api/ping');
+  assert.notEqual(ping.json.id, target.id, 'the target uses another review dashboard');
+  const oldUrl = new URL(meta.url);
+  const hash = new URLSearchParams(oldUrl.hash.slice(1));
+  hash.delete('review');
+  oldUrl.hash = hash.toString();
+  meta.url = oldUrl.href;
+  core.writeJson(path.join(core.reviewDir(target.id), 'review.json'), meta);
+  const reopened = await review.reopenReview(target.id, false);
+  const selected = new URLSearchParams(new URL(reopened.url).hash.slice(1)).get('review');
+  assert.equal(selected, target.id, 'the browser must select the requested review, not the dashboard owner');
+  assert.equal((await review.request({ ...meta, id: selected }, 'GET', '/api/doc')).json.kind, 'explain');
+  assert.equal((await review.openReview({ id: target.id, content: '# Target', open: false })).url, reopened.url);
 });
 
 test('session sidebar selects the latest review and routes feedback to the selected review only', async () => {
