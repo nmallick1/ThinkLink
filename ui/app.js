@@ -1,7 +1,7 @@
 // Review page logic. Vanilla JS, no external assets.
 (function () {
   'use strict';
-  const { render, decide, sourceProjection, sourceWithoutMarkers, editProjection } = window.AnnotateShared;
+  const { render, decide, sourceProjection, sourceWithoutMarkers, editProjection } = window.ThinkLinkShared;
   const $ = id => document.getElementById(id);
   const fragment = new URLSearchParams(location.hash.slice(1));
   const token = fragment.get('t') || '';
@@ -28,8 +28,8 @@
   let presenceController = null;
 
   function api(route, opts = {}) {
-    return fetch(route, { ...opts, headers: { 'x-annotate-token': token,
-      ...(selectedId ? { 'x-annotate-review': selectedId } : {}), ...(opts.headers || {}) } });
+    return fetch(route, { ...opts, headers: { 'x-thinklink-token': token,
+      ...(selectedId ? { 'x-thinklink-review': selectedId } : {}), ...(opts.headers || {}) } });
   }
   async function apiJson(route, opts) {
     const r = await api(route, opts);
@@ -59,7 +59,15 @@
   }
   function restore() {
     let d = null;
-    try { d = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch { d = null; }
+    try {
+      let raw = localStorage.getItem(draftKey);
+      const oldKey = `annotate:${S.meta.id}`;
+      if (!raw) {
+        raw = localStorage.getItem(oldKey);
+        if (raw) { localStorage.setItem(draftKey, raw); localStorage.removeItem(oldKey); }
+      }
+      d = JSON.parse(raw || 'null');
+    } catch (e) { status(`Could not restore your draft: ${e.message}`, true); }
     if (!d) return;
     S.comments = (d.comments || []).map(c => ({ ...c, id: c.id || `c-${Math.random().toString(36).slice(2)}` }));
     S.overall = d.overall || '';
@@ -112,11 +120,11 @@
         location.href = `/explain/#${new URLSearchParams({ t: token, review: id })}`;
         return;
       }
-      await apiJson('/api/bye', { method: 'POST', headers: { 'x-annotate-review': previousId, 'content-type': 'application/json' },
+      await apiJson('/api/bye', { method: 'POST', headers: { 'x-thinklink-review': previousId, 'content-type': 'application/json' },
         body: JSON.stringify({ client: clientId, defer: false }) });
       S.images.forEach(im => { if (im.url) URL.revokeObjectURL(im.url); });
       Object.assign(S, { meta, comments: [], images: [], overall: '', edited: null, editing: false, sel: null, draftCommentId: null, done: false });
-      draftKey = `annotate:${meta.id}`;
+      draftKey = `thinklink:${meta.id}`;
       $('newc').hidden = true; $('newc-text').value = '';
       $('editor').value = ''; $('editwrap').hidden = true; $('doc').hidden = false;
       $('edit-changes').open = false;
@@ -148,6 +156,10 @@
     root.querySelectorAll('.file-reference').forEach(reference => {
       const entry = files.find(file => file.ref === decodeURIComponent(reference.dataset.fileRef));
       if (!entry) return;
+      if (!entry.available) {
+        reference.title = `File unavailable: ${entry.error}`;
+        return;
+      }
       const panel = el('div', { className: 'file-embed', hidden: entry.kind === 'markdown' });
       panel.id = `file-${crypto.randomUUID()}`;
       const block = reference.closest('.blk') || reference;
@@ -618,7 +630,7 @@
       preview.innerHTML = render(markdown);
       return preview.textContent;
     };
-    const sentinel = `ANNOTATE${crypto.randomUUID().replace(/-/g, '')}`;
+    const sentinel = `THINKLINK${crypto.randomUUID().replace(/-/g, '')}`;
     S.comments.forEach((c, i) => {
       if (c.file) return;
       const range = commentRange(c);
@@ -795,7 +807,7 @@
         presenceController = controller;
         try {
           const response = await api(`/api/presence?client=${encodeURIComponent(clientId)}`, {
-            signal: controller.signal, headers: { 'x-annotate-review': reviewId },
+            signal: controller.signal, headers: { 'x-thinklink-review': reviewId },
           });
           if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
           if ($('status').textContent.startsWith('Review connection interrupted:')) status('');
@@ -825,7 +837,7 @@
     document.title = `${S.meta.title} — review`;
     $('title').textContent = S.meta.title;
     $('kind').textContent = S.meta.kind === 'plan' ? 'Plan' : 'Review';
-    draftKey = `annotate:${S.meta.id}`;
+    draftKey = `thinklink:${S.meta.id}`;
     $('banner').hidden = !S.meta.prevDiff;
     showPreviousFeedback();
     document.querySelectorAll('.emoji-picker').forEach(e => { e.hidden = false; e.open = false; });

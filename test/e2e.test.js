@@ -1,5 +1,5 @@
 'use strict';
-// End-to-end: real detached servers, real hook processes. No browser (ANNOTATE_BROWSER=none).
+// End-to-end: real detached servers, real hook processes. No browser (THINKLINK_BROWSER=none).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,10 +8,10 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawnSync, spawn } = require('node:child_process');
 
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'annotate-test-'));
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'thinklink-test-'));
 const COPILOT_HOME = path.join(HOME, 'copilot');
 process.env.THINKLINK_HOME = path.join(HOME, 'data');
-process.env.ANNOTATE_BROWSER = 'none';
+process.env.THINKLINK_BROWSER = 'none';
 process.env.COPILOT_HOME = COPILOT_HOME;
 const BIN = path.join(__dirname, '..', 'bin', 'thinklink.js');
 const review = require('../lib/review');
@@ -63,7 +63,7 @@ test('explain requests and replies persist, reject stale scenes, and Done does n
   const meta = review.getMeta(id);
   assert.match(meta.url, /\/explain\/#t=/);
   assert.equal((await raw(meta.port, { path: '/api/explain/state', headers: { host: `127.0.0.1:${meta.port}` } })).status, 401);
-  assert.equal((await raw(meta.port, { path: '/api/explain/state', headers: { host: `127.0.0.1:${meta.port}`, origin: 'https://example.com', 'x-annotate-token': meta.token } })).status, 403);
+  assert.equal((await raw(meta.port, { path: '/api/explain/state', headers: { host: `127.0.0.1:${meta.port}`, origin: 'https://example.com', 'x-thinklink-token': meta.token } })).status, 403);
   const editor = await raw(meta.port, { path: '/explain/', headers: { host: `127.0.0.1:${meta.port}` } });
   assert.equal(editor.status, 200);
   assert.match(editor.headers['content-security-policy'], /connect-src 'self'/);
@@ -310,7 +310,7 @@ test('review presence tracks disconnected streams and ignores a session switch',
   function connect(client) {
     return new Promise((resolve, reject) => {
       const request = http.get({ host: '127.0.0.1', port: meta.port, path: `/api/presence?client=${client}`,
-        headers: { 'x-annotate-token': meta.token, 'x-annotate-review': opened.id } }, response => {
+        headers: { 'x-thinklink-token': meta.token, 'x-thinklink-review': opened.id } }, response => {
         response.once('data', () => resolve(request));
       });
       request.on('error', reject);
@@ -384,11 +384,11 @@ test('server security: token, host, origin, body limit, image type', async () =>
   const { id } = await review.openReview({ content: '# Doc', open: false });
   const m = review.getMeta(id);
   const host = `127.0.0.1:${m.port}`;
-  const headers = { host, 'x-annotate-token': m.token, 'x-annotate-review': id };
+  const headers = { host, 'x-thinklink-token': m.token, 'x-thinklink-review': id };
   assert.equal((await raw(m.port, { path: '/api/doc', headers: { host } })).status, 401);
-  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host, 'x-annotate-token': 'bad' } })).status, 401);
-  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host: 'evil.com', 'x-annotate-token': m.token } })).status, 403);
-  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host, origin: 'http://evil.com', 'x-annotate-token': m.token } })).status, 403);
+  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host, 'x-thinklink-token': 'bad' } })).status, 401);
+  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host: 'evil.com', 'x-thinklink-token': m.token } })).status, 403);
+  assert.equal((await raw(m.port, { path: '/api/doc', headers: { host, origin: 'http://evil.com', 'x-thinklink-token': m.token } })).status, 403);
   const ok = await raw(m.port, { path: '/api/doc', headers });
   assert.equal(ok.status, 200);
   const page = await raw(m.port, { path: '/', headers: { host } });
@@ -448,7 +448,7 @@ test('manual revisions expose only their validated predecessor feedback and scre
   const session = 'history-session', harness = 'copilot';
   const first = await review.openReview({ content: '# Original\nOld text', session, harness, open: false });
   const meta = review.getMeta(first.id);
-  const headers = { host: `127.0.0.1:${meta.port}`, 'x-annotate-token': meta.token, 'x-annotate-review': first.id };
+  const headers = { host: `127.0.0.1:${meta.port}`, 'x-thinklink-token': meta.token, 'x-thinklink-review': first.id };
   const uploaded = await raw(meta.port, { path: '/api/image', method: 'POST', headers: { ...headers, 'content-type': 'image/png' } }, Buffer.from([137, 80, 78, 71]));
   const name = JSON.parse(uploaded.body).name;
   const extra = await raw(meta.port, { path: '/api/image', method: 'POST', headers: { ...headers, 'content-type': 'image/png' } }, Buffer.from([137, 80, 78, 71]));
@@ -466,7 +466,7 @@ test('manual revisions expose only their validated predecessor feedback and scre
   assert.match(feedback.text, /-Old text\n\+New text/);
   assert.match(feedback.text, /Add tests/);
   assert.deepEqual(feedback.images, [name]);
-  const revisionHeaders = { ...headers, 'x-annotate-review': id };
+  const revisionHeaders = { ...headers, 'x-thinklink-review': id };
   const route = `/api/previous-image/${name}`;
   assert.equal((await raw(meta.port, { path: route, headers: { host: headers.host } })).status, 401);
   const image = await raw(meta.port, { path: route, headers: revisionHeaders });
@@ -474,7 +474,7 @@ test('manual revisions expose only their validated predecessor feedback and scre
   assert.equal(image.headers['content-type'], 'image/png');
   assert.equal((await raw(meta.port, { path: `/api/previous-image/${extraName}`, headers: revisionHeaders })).status, 404);
   const unrelated = await review.openReview({ content: '# Other', session: 'other-history', harness, open: false });
-  assert.equal((await raw(meta.port, { path: route, headers: { ...headers, 'x-annotate-review': unrelated.id } })).status, 404);
+  assert.equal((await raw(meta.port, { path: route, headers: { ...headers, 'x-thinklink-review': unrelated.id } })).status, 404);
   fs.unlinkSync(path.join(core.reviewDir(first.id), 'img', name));
   const missing = await raw(meta.port, { path: route, headers: revisionHeaders });
   assert.equal(missing.status, 404);
@@ -584,6 +584,10 @@ test('installer is idempotent and uninstall removes only our entries', () => {
   ] } }));
   fs.mkdirSync(path.join(h, '.claude', 'commands'), { recursive: true });
   fs.writeFileSync(path.join(h, '.claude', 'commands', 'annotate.md'), 'legacy command');
+  fs.mkdirSync(path.join(h, '.copilot', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(h, '.copilot', 'hooks', 'annotate.json'), JSON.stringify({
+    version: 1, hooks: { preToolUse: [{ type: 'command', command: 'node "old/bin/annotate.js" hook copilot' }] },
+  }));
   const saved = process.env.COPILOT_HOME;
   delete process.env.COPILOT_HOME;
   try {
@@ -594,13 +598,14 @@ test('installer is idempotent and uninstall removes only our entries', () => {
     assert.match(s.hooks.PreToolUse[1].hooks[0].command, /thinklink\.js/);
     assert.equal(fs.readFileSync(path.join(h, '.claude', 'commands', 'annotate.md'), 'utf8'), 'legacy command');
     assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'thinklink.md')));
-    assert.ok(fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
+    assert.ok(fs.existsSync(path.join(h, '.copilot', 'hooks', 'thinklink.json')));
+    assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
     assert.ok(fs.readFileSync(path.join(h, '.copilot', 'skills', 'thinklink', 'SKILL.md'), 'utf8').startsWith('---\nname: thinklink'));
     assert.ok(!fs.existsSync(path.join(h, '.cursor')), 'cursor needs --allow-cursor');
     cli(['uninstall', '--harness', 'copilot,claude', '--home', h]);
     const u = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
     assert.deepEqual(u.hooks, { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] }] });
-    assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
+    assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'thinklink.json')));
     assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'annotate.md')));
   } finally { process.env.COPILOT_HOME = saved; }
 });
@@ -635,7 +640,7 @@ test('session sidebar selects the latest review and routes feedback to the selec
   const b = await review.openReview({ content: '# Other', session: 'sidebar-b', harness: 'copilot', title: 'Other task', open: false });
   const meta = review.getMeta(a.id);
   assert.equal(review.getMeta(b.id).port, meta.port, 'reviews reuse one dashboard server');
-  const headers = { host: `127.0.0.1:${meta.port}`, 'x-annotate-token': meta.token, 'x-annotate-review': b.id };
+  const headers = { host: `127.0.0.1:${meta.port}`, 'x-thinklink-token': meta.token, 'x-thinklink-review': b.id };
   const sessions = (await review.request(meta, 'GET', '/api/sessions')).json;
   assert.equal(sessions.filter(s => s.session === 'sidebar-a').length, 1);
   assert.equal(sessions.find(s => s.session === 'sidebar-a').id, a2.id);
@@ -648,7 +653,7 @@ test('session sidebar selects the latest review and routes feedback to the selec
   assert.equal(review.getResult(a.id), null);
   assert.equal(review.getResult(a2.id), null);
   assert.equal((await review.request(meta, 'GET', '/api/sessions')).status, 200);
-  assert.equal((await raw(meta.port, { path: '/api/doc', headers: { ...headers, 'x-annotate-review': '../../escape' } })).status, 400);
+  assert.equal((await raw(meta.port, { path: '/api/doc', headers: { ...headers, 'x-thinklink-review': '../../escape' } })).status, 400);
 });
 
 test('on-demand session bridge uses a unique request, not the folder', async () => {
@@ -700,15 +705,15 @@ test('on-demand session bridge uses a unique request, not the folder', async () 
   assert.equal((await review.request(fallbackMeta, 'GET', `/api/file/${fallbackRef.id}`)).json.doc, '# Session artifact');
 });
 
-test('legacy annotate entry point still attaches session context', async () => {
+test('thinklink entry point attaches session context', async () => {
   const request = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-  const legacy = path.join(__dirname, '..', 'bin', 'annotate.js');
+  const bin = path.join(__dirname, '..', 'bin', 'thinklink.js');
   await hookAsync('copilot', {
-    sessionId: 'legacy-session', cwd: HOME, toolName: 'powershell',
-    toolArgs: { command: `node "${legacy}" path --request ${request}` },
+    sessionId: 'context-session', cwd: HOME, toolName: 'powershell',
+    toolArgs: { command: `node "${bin}" path --request ${request}` },
   });
-  const sidecar = core.readJson(path.join(core.home(), 'inbox', `annotate-${request}.md.context.json`));
-  assert.equal(sidecar.session, 'legacy-session');
+  const sidecar = core.readJson(path.join(core.home(), 'inbox', `thinklink-${request}.md.context.json`));
+  assert.equal(sidecar.session, 'context-session');
 });
 
 test('edit preview returns selected-review diff without changing the saved document or decision', async () => {
@@ -738,15 +743,19 @@ test('referenced files load lazily, resolve relative paths, restrict file access
   const doc = documentResponse.json;
   assert.equal(doc.files.length, 3);
   const md = doc.files.find(file => file.ref === 'details/notes.md');
+  assert.equal(md.available, false);
+  assert.match(md.error, /File not found/);
+  assert.equal(doc.files.find(file => file.ref === 'pixel.png').available, true);
   assert.equal((await review.request(meta, 'GET', `/api/file/${md.id}`)).status, 404, 'missing file does not prevent the review from opening');
   fs.writeFileSync(notes, '# Details\n\nEmbedded text.\n\n![Nested image](../pixel.png)\n\n[Child](child.md)');
   fs.writeFileSync(path.join(root, 'details', 'child.md'), 'Nested Markdown.');
+  assert.equal((await review.request(meta, 'GET', '/api/doc')).json.files.find(file => file.id === md.id).available, true);
   const loaded = await review.request(meta, 'GET', `/api/file/${md.id}`);
   assert.equal(loaded.status, 200);
   assert.match(loaded.json.doc, /Embedded text/);
   assert.equal(loaded.json.path, fs.realpathSync(notes));
   const nested = loaded.json.files.find(file => file.ref === '../pixel.png');
-  const headers = { host: `127.0.0.1:${meta.port}`, 'x-annotate-token': meta.token, 'x-annotate-review': meta.id };
+  const headers = { host: `127.0.0.1:${meta.port}`, 'x-thinklink-token': meta.token, 'x-thinklink-review': meta.id };
   const image = await raw(meta.port, { path: `/api/file/${nested.id}`, headers });
   assert.equal(image.status, 200);
   assert.equal(image.headers['content-type'], 'image/png');
@@ -768,7 +777,7 @@ test('referenced files load lazily, resolve relative paths, restrict file access
   const fallback = await review.openReview({ content: 'pixel.png', source: path.join(HOME, 'inbox', 'generated.md'), cwd: root, session: 'fallback-files', open: false });
   const fallbackMeta = review.getMeta(fallback.id);
   const fallbackFile = (await review.request(fallbackMeta, 'GET', '/api/doc')).json.files[0];
-  assert.equal((await raw(fallbackMeta.port, { path: `/api/file/${fallbackFile.id}`, headers: { host: headers.host, 'x-annotate-token': fallbackMeta.token, 'x-annotate-review': fallbackMeta.id } })).status, 200);
+  assert.equal((await raw(fallbackMeta.port, { path: `/api/file/${fallbackFile.id}`, headers: { host: headers.host, 'x-thinklink-token': fallbackMeta.token, 'x-thinklink-review': fallbackMeta.id } })).status, 200);
 });
 
 test('cross-project file references use an explicit base folder without falling back to another project', async () => {

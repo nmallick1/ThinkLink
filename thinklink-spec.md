@@ -1,7 +1,7 @@
-# /annotate — Browser review loop for AI agents (spec v2)
+# /thinklink — Browser review loop for AI agents (spec v2)
 
-This is the original Annotate specification. The project is now ThinkLink; see
-the README for current command names and installation.
+This specification covers the browser review workflow. See the README for
+current command names and installation.
 
 ## 1. Goal
 Show agent output (a plan, or any answer) in a local browser page. The user annotates, edits and pastes screenshots there. One click sends the decision back to the agent. The tool uses only code and hooks: no AI, no MCP and no npm dependencies.
@@ -15,9 +15,9 @@ Show agent output (a plan, or any answer) in a local browser page. The user anno
 | # | Feature | Details |
 |---|---|---|
 | F1 | Plan intercept | A hook catches the plan-exit step and opens the plan in the browser. The agent waits for a decision. Approve lets the plan run. Feedback denies the step and sends the reason back to the agent. |
-| F2 | Folder toggle | `/annotate off`, `/annotate on` and `/annotate status` turn plan intercept on or off for the current folder. The agent's shell cannot read the session id, so state uses a hash of `cwd`. The default is on. |
-| F3 | `/annotate <prompt>` | The agent answers the prompt into `<tmp>/annotate-<id>.md`, then runs `annotate open <file>` and waits for feedback. |
-| F4 | `/annotate` with no prompt | The agent repeats its last message word for word into the file, then follows the F3 flow. This costs a few tokens and works in any app. |
+| F2 | Folder toggle | `/thinklink off`, `/thinklink on` and `/thinklink status` turn plan intercept on or off for the current folder. The agent's shell cannot read the session id, so state uses a hash of `cwd`. The default is on. |
+| F3 | `/thinklink <prompt>` | The agent answers the prompt into `<tmp>/thinklink-<id>.md`, then runs `thinklink open <file>` and waits for feedback. |
+| F4 | `/thinklink` with no prompt | The agent repeats its last message word for word into the file, then follows the F3 flow. This costs a few tokens and works in any app. |
 | F5 | Inline comments | Selecting text opens the comment pane and its comment box, and keeps the selected text highlighted during typing. The pane stays open while comments exist; otherwise it takes no space. Saved comments highlight and underline only that text, with a clickable numbered superscript. Anchors include text offsets so repeated words remain distinct; drafts retain them across reload. |
 | F6 | Inline edits | Edit text marks commented source as `*text*[1]` in the editor. After an edit, Your changes exposes a collapsible live unified diff and Undo all edits restores the original text. Generated markers never enter the submitted Markdown or diff; user-typed Markdown is kept. Entering edit mode saves a started comment. Preview restores selection highlights and warns when quoted text was changed or removed; comments are kept. Diff errors appear outside the collapsed panel. The agent gets the edits as a unified diff. |
 | F7 | Overall comment | One compact free-text box below the document, visible without opening the comment pane. |
@@ -27,7 +27,7 @@ Show agent output (a plan, or any answer) in a local browser page. The user anno
 | F11 | Feedback format | Markdown in this order: the decision; then each comment as `§ Heading > Sub — "quoted text" → comment`; then the diff; then the image paths; then the overall comment. |
 | F12 | Plan revisions | When the agent submits a revised plan, the page shows what changed since the previous version (a line diff of the stored copy). |
 | F13 | Session sidebar | The left pane lists title and real session ID as a smaller, muted suffix, with search and status. Selecting a session loads its latest review in place. Drafts remain separate, including unfinished comments and screenshots. Entries with no session ID are not grouped or guessed. |
-| F14 | Referenced files | Local `.md` paths become collapsed inline buttons; the file is read on expansion. Local PNG, JPEG, GIF and WebP references display immediately. Support Markdown links, inline code, quoted paths and bare paths without spaces; ignore fenced code examples, remote URLs, network paths and other types. Resolve relative paths beside the source document, then the command and session working folders, then the current Copilot session folder and its `files` subfolder. Carry session working-folder context through the hook and derive session files from its real ID, without reading logs or transcripts. Normal `/annotate` needs no `--base-dir`; it opens from the reviewed project's working folder. The optional CLI override replaces the default roots. Nested references resolve beside their file. Do not search other projects or sessions, or guess partial filenames. Files are read-only, with source-file context on comments and screenshots. Embeds stay out of parent text and diffs. The authenticated API accepts only registered reference IDs. Limits: 1 MB Markdown, 5 MB images, eight nested levels. Show read/display errors with Retry. |
+| F14 | Referenced files | Local `.md` paths become collapsed inline buttons; the file is read on expansion. Local PNG, JPEG, GIF and WebP references display immediately. Support Markdown links, inline code, quoted paths and bare paths without spaces; ignore fenced code examples, remote URLs, network paths and other types. Resolve relative paths beside the source document, then the command and session working folders, then the current Copilot session folder and its `files` subfolder. Carry session working-folder context through the hook and derive session files from its real ID, without reading logs or transcripts. Normal `/thinklink` needs no `--base-dir`; it opens from the reviewed project's working folder. The optional CLI override replaces the default roots. Nested references resolve beside their file. Do not search other projects or sessions, or guess partial filenames. Files are read-only, with source-file context on comments and screenshots. Embeds stay out of parent text and diffs. The authenticated API accepts only registered reference IDs. Limits: 1 MB Markdown, 5 MB images, eight nested levels. Show read/display errors with Retry. |
 | F15 | Previous feedback | On a revision after feedback, show a collapsed section containing the previous comments, edits, overall note and screenshots. Plan hooks retain the previous feedback ID; on-demand revisions pass `--previous <id>`. Validate the session, harness, review type and feedback status. For older plan revisions, use a unique exact `prev.md` match within the same session and harness; do not guess if multiple reviews match. Screenshot reads require authentication and a filename present in the predecessor's feedback. Show missing screenshots with Retry. History expires with the review retention setting. |
 | F16 | Deferred review | Closing the last tab of a pending review defers the wait after a grace period; it does not approve, reject or close the review. Reloads and other open tabs prevent deferral. Switching sessions does not defer. Reopen by review ID and resume after a decision. A stopped idle dashboard preserves pending reviews. A lost connection can also defer; reconnecting resumes without a decision. |
 | F17 | Emoji in comments | A compact, closed-by-default picker inserts common emoji at the cursor or replaces selected text in new comments, saved comments and the overall comment. System emoji input remains available. Emoji survive drafts and feedback, and existing approval rules remain unchanged. |
@@ -35,31 +35,31 @@ Show agent output (a plan, or any answer) in a local browser page. The user anno
 
 ## 4. Architecture
 ```
-annotate (Node >= 18, no npm deps)
-├─ annotate open <file> [--plan] [--session <id>] [--previous <id>] -> starts the review, prints review id, returns at once
-├─ annotate wait <review-id> [--timeout s]         -> blocks, prints feedback on stdout; can be resumed
-├─ annotate reopen <review-id>                     -> reopens an existing review and dashboard
-├─ annotate hook <harness>                         -> hook entry: reads hook JSON on stdin, writes the harness JSON reply
-├─ annotate on|off|status [--cwd <path>]
-└─ annotate install|uninstall [--harness all|copilot|claude|codex|vscode|...]
+thinklink (Node >= 18, no npm deps)
+├─ thinklink open <file> [--plan] [--session <id>] [--previous <id>] -> starts the review, prints review id, returns at once
+├─ thinklink wait <review-id> [--timeout s]         -> blocks, prints feedback on stdout; can be resumed
+├─ thinklink reopen <review-id>                     -> reopens an existing review and dashboard
+├─ thinklink hook <harness>                         -> hook entry: reads hook JSON on stdin, writes the harness JSON reply
+├─ thinklink on|off|status [--cwd <path>]
+└─ thinklink install|uninstall [--harness all|copilot|claude|codex|vscode|...]
 ```
 - **Server:** Node `http` bound to `127.0.0.1`, on a random port. Each review gets a random 128-bit token in its URL. The server checks the Host and Origin headers to block DNS rebinding. Only one server runs per review.
 - **Browser page:** Static files (`ui/index.html`, `app.js`, `style.css`, `shared.js`) with vanilla JS. `ui/shared.js` holds the Markdown renderer and the approval rules, and Node uses the same file. A small built-in Markdown renderer covers headings, lists, code, tables and links, and escapes all HTML. The page has no CDN or external assets, and its Content-Security-Policy is `default-src 'self'`.
-- **Browser launch:** `rundll32 url.dll,FileProtocolHandler` on Windows, `open` on macOS and `xdg-open` on Linux. In VS Code, set `ANNOTATE_BROWSER=vscode` to print the URL instead, so the user can open it in the Simple Browser.
+- **Browser launch:** `rundll32 url.dll,FileProtocolHandler` on Windows, `open` on macOS and `xdg-open` on Linux. In VS Code, set `THINKLINK_BROWSER=vscode` to print the URL instead, so the user can open it in the Simple Browser.
 
 ## 5. Support for each app
 "Plan intercept" means F1. "On-demand" means F3 and F4. Items marked **verify** are not yet tested.
 
 | App | Plan intercept mechanism | On-demand mechanism | Install location | Status |
 |---|---|---|---|---|
-| GitHub Copilot CLI | `preToolUse` hook, matcher `exit_plan_mode`, reply `permissionDecision` allow or deny with a reason | Skill or plugin command `/annotate` | `~/.copilot` plugin (hooks + skill) | Supported |
-| Claude Code (CLI, desktop, IDE extension) | `PreToolUse` hook, matcher `ExitPlanMode` | `~/.claude/commands/annotate.md` | `~/.claude/settings.json` | Supported |
-| VS Code (Copilot agent) | Reads the same Copilot hook files in `~/.copilot/hooks/`, so the Copilot install covers it. VS Code also has a built-in Plan Review card. | Prompt file `annotate.prompt.md` | `%APPDATA%/Code/User/prompts` + `~/.copilot/hooks` | **Verify** the plan tool name and plan file location. |
-| GitHub Copilot desktop app | Same Copilot hook format and `~/.copilot/hooks/` | `~/.copilot/skills/annotate` | `~/.copilot` | **Verify** the plan flow. |
-| OpenAI Codex (CLI and app) | Has no plan-exit tool. A `Stop` hook with `permission_mode == "plan"` returns `decision: block` with the feedback as the reason. | `~/.codex/prompts/annotate.md` | `~/.codex/hooks.json` | **Verify** on Windows (Plannotator says Codex hooks are off on Windows). |
+| GitHub Copilot CLI | `preToolUse` hook, matcher `exit_plan_mode`, reply `permissionDecision` allow or deny with a reason | Skill or plugin command `/thinklink` | `~/.copilot` plugin (hooks + skill) | Supported |
+| Claude Code (CLI, desktop, IDE extension) | `PreToolUse` hook, matcher `ExitPlanMode` | `~/.claude/commands/thinklink.md` | `~/.claude/settings.json` | Supported |
+| VS Code (Copilot agent) | Reads the same Copilot hook files in `~/.copilot/hooks/`, so the Copilot install covers it. VS Code also has a built-in Plan Review card. | Prompt file `thinklink.prompt.md` | `%APPDATA%/Code/User/prompts` + `~/.copilot/hooks` | **Verify** the plan tool name and plan file location. |
+| GitHub Copilot desktop app | Same Copilot hook format and `~/.copilot/hooks/` | `~/.copilot/skills/thinklink` | `~/.copilot` | **Verify** the plan flow. |
+| OpenAI Codex (CLI and app) | Has no plan-exit tool. A `Stop` hook with `permission_mode == "plan"` returns `decision: block` with the feedback as the reason. | `~/.codex/prompts/thinklink.md` | `~/.codex/hooks.json` | **Verify** on Windows (Plannotator says Codex hooks are off on Windows). |
 | Gemini CLI | `BeforeTool` hook, matcher `exit_plan_mode` | Custom TOML command | `~/.gemini/settings.json` | **Verify** |
-| Windsurf (Cascade) | Not possible. Only pre-action hooks can block, and plan output is a post-response event. | Workflow `/annotate` | `~/.codeium/windsurf` | On-demand only |
-| Cursor | None (not built) | `~/.cursor/commands/annotate.md` | `~/.cursor/commands` | On-demand only. Installed only with `--allow-cursor`. |
+| Windsurf (Cascade) | Not possible. Only pre-action hooks can block, and plan output is a post-response event. | Workflow `/thinklink` | `~/.codeium/windsurf` | On-demand only |
+| Cursor | None (not built) | `~/.cursor/commands/thinklink.md` | `~/.cursor/commands` | On-demand only. Installed only with `--allow-cursor`. |
 | Cline / Roo Code | None | Workflow or slash command | Their user rules folders | On-demand only |
 | Claude.ai chat / Claude desktop chat (not Claude Code) | None. It cannot run shell commands. | None | — | Out of scope |
 
@@ -87,13 +87,13 @@ The wait message:
 8. After `maxRetries` (default 6), the hook stops and asks the agent to end its turn with: "Waiting for plan review. Say 'continue' when done." On the next call, the hook takes the decision from the server.
 
 **Risks**
-- The agent may not follow the retry instruction. It could edit the plan, call other tools or stop. Mitigation: step 6 above. Also, the `/annotate` skill text tells the agent the exact retry rule.
+- The agent may not follow the retry instruction. It could edit the plan, call other tools or stop. Mitigation: step 6 above. Also, the `/thinklink` skill text tells the agent the exact retry rule.
 - Some apps show a deny as an error in their UI. This is a cosmetic issue.
 - Codex, VS Code and Cursor Stop hooks (`decision: block` with reason) also cause another agent turn, and each turn uses credits. Check `stop_hook_active`, and apply the same `maxRetries` limit.
 
 **Other rules**
-- The Claude Code Bash tool times out after 2 minutes by default (10 minutes at most). For on-demand reviews, the skill runs `annotate wait <id>` again in a loop until it gets a result.
-- Every hook checks the off switch first and exits at once if it is off, so no server starts. The switch is per folder (by `cwd`), not per session, because the agent's shell cannot learn the session id. `ANNOTATE_OFF=1` turns it off everywhere.
+- The Claude Code Bash tool times out after 2 minutes by default (10 minutes at most). For on-demand reviews, the skill runs `thinklink wait <id>` again in a loop until it gets a result.
+- Every hook checks the off switch first and exits at once if it is off, so no server starts. The switch is per folder (by `cwd`), not per session, because the agent's shell cannot learn the session id. `THINKLINK_OFF=1` turns it off everywhere.
 - The dashboard stays available after submission. Switching sessions preserves pending reviews. Closing the last tab defers the wait without a decision; reopen the review later to continue. After two hours without a heartbeat the server defers its pending reviews and exits.
 
 ## 7. Resource limits
@@ -113,10 +113,10 @@ The wait message:
 - Unit tests: the decision rules (F10), the feedback format (F11) and the Markdown escaping.
 - Hook contract tests: feed each harness's sample stdin JSON, then check the stdout JSON and exit code.
 - Server tests: token check, Origin rejection, body limit, session grouping, selected-review feedback isolation, shared-server reuse, and hook session capture.
-- Manual end-to-end test in Copilot CLI and Claude Code: plan approve, plan feedback, `/annotate` with a prompt, `/annotate` with no prompt, and screenshot paste.
+- Manual end-to-end test in Copilot CLI and Claude Code: plan approve, plan feedback, `/thinklink` with a prompt, `/thinklink` with no prompt, and screenshot paste.
 
 ## 10. Decisions
-1. VS Code and the Copilot app: covered by the Copilot hook in `~/.copilot/hooks/`. This is in addition to the built-in Plan Review card. The user can turn it off with `/annotate off`.
+1. VS Code and the Copilot app: covered by the Copilot hook in `~/.copilot/hooks/`. This is in addition to the built-in Plan Review card. The user can turn it off with `/thinklink off`.
 2. Cursor: on-demand only, and only with `--allow-cursor`.
 3. Status: session sidebar and hook-to-command session identity bridge implemented. Review links grant local dashboard access across sessions; no login is needed.
 
@@ -126,7 +126,7 @@ The wait message:
 3. Codex Stop hook fields and Windows support; Gemini hook format.
 # Explain diagrams
 
-`/annotate explain <question>` uses a bundled Excalidraw editor. A review keeps
+`/thinklink explain <question>` uses a bundled Excalidraw editor. A review keeps
 the initial agent scenes, edited scenes, and a durable path- and element-targeted
 request queue. The overview and one detail level are prepared initially; the
 agent supplies deeper scenes on demand. A modal with breadcrumbs presents each

@@ -36,6 +36,18 @@
       });
       s = s.replace(/<a\s+(?:id|name)=(["'])([^"'<>\s]+)\1\s*>\s*<\/a\s*>/gi,
         (match, quote, id) => token(`<span data-anchor="${esc(id)}"></span>`));
+      s = s.replace(/\[!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\n]+?))\s*\)\]\(\s*(?:<([^>\n]+)>|([^)\n]+?))\s*\)/g,
+        (match, alt, imageAngle, imageTarget, linkAngle, linkTarget) => {
+          let value = imageAngle || imageTarget;
+          if (!safeUrl(value) && !/^file:/i.test(value)) {
+            try { value = decodeURIComponent(value); } catch { /* A literal percent is valid in a local filename. */ }
+          }
+          const file = localFile(value);
+          if (!file || file.kind !== 'image') return match;
+          const image = fileReference(file, esc(alt));
+          const link = safeUrl(linkAngle || linkTarget);
+          return token(link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${image}</a>` : image);
+        });
       s = s.replace(/(!?)\[([^\]\n]+)\]\(\s*(?:<([^>\n]+)>|([^)\n]+?))\s*\)/g, (match, image, text, angle, target) => {
         let value = angle || target;
         if (!safeUrl(value) && !/^file:/i.test(value)) {
@@ -316,5 +328,5 @@
 
   const api = { esc, inline, render, fileReferences, localFile, isApproval, decide, DEFAULT_PHRASES, sourceProjection, sourceWithoutMarkers, editProjection };
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.AnnotateShared = api;
+  else root.ThinkLinkShared = api;
 })(typeof self !== 'undefined' ? self : this);

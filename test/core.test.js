@@ -7,18 +7,14 @@ const core = require('../lib/core');
 const { render, fileReferences, sourceProjection, sourceWithoutMarkers, editProjection } = require('../ui/shared');
 
 test('data directory defaults to thinklink and honors explicit overrides', () => {
-  const previous = { thinklink: process.env.THINKLINK_HOME, annotate: process.env.ANNOTATE_HOME };
+  const previous = process.env.THINKLINK_HOME;
   try {
     delete process.env.THINKLINK_HOME;
-    delete process.env.ANNOTATE_HOME;
     assert.equal(core.home(), path.join(os.homedir(), '.thinklink'));
-    process.env.ANNOTATE_HOME = path.join(os.tmpdir(), 'legacy-data');
-    assert.equal(core.home(), process.env.ANNOTATE_HOME);
     process.env.THINKLINK_HOME = path.join(os.tmpdir(), 'thinklink-data');
     assert.equal(core.home(), process.env.THINKLINK_HOME);
   } finally {
-    if (previous.thinklink === undefined) delete process.env.THINKLINK_HOME; else process.env.THINKLINK_HOME = previous.thinklink;
-    if (previous.annotate === undefined) delete process.env.ANNOTATE_HOME; else process.env.ANNOTATE_HOME = previous.annotate;
+    if (previous === undefined) delete process.env.THINKLINK_HOME; else process.env.THINKLINK_HOME = previous;
   }
 });
 
@@ -32,6 +28,9 @@ test('local file references preserve text and formatting, and exclude code block
   assert.match(render('[remote](https://example.com/?x=one%26two)'), /href="https:\/\/example.com\/\?x=one%26two"/);
   assert.deepEqual(fileReferences('`file:///C:/My%20Files/notes.md` `file://remote/share/no.md` `C:relative.md`'), ['C:/My Files/notes.md']);
   assert.deepEqual(fileReferences('"C:\\My Files\\notes.md" [literal percent](file:///C:/a%2520b.md)'), ['C:\\My Files\\notes.md', 'C:/a%20b.md']);
+  const linkedImage = render('[![Overview](docs/overview.png)](docs/overview.png)');
+  assert.equal((linkedImage.match(/class="file-reference"/g) || []).length, 1);
+  assert.match(linkedImage, />Overview<\/span>/);
 });
 
 test('editor markers are display-only and preserve literal Markdown', () => {

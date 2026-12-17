@@ -195,10 +195,17 @@ function Editor({
     ],
   );
   const draftKey = `${draftPrefix}:${key(ids)}`;
+  const previousDraftKey = draftKey.replace(
+    /^thinklink-explain:/,
+    "annotate-explain:",
+  );
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [question, setQuestion] = useState(
-    () => view.localStorage.getItem(draftKey) || "",
+    () =>
+      view.localStorage.getItem(draftKey) ??
+      view.localStorage.getItem(previousDraftKey) ??
+      "",
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -430,6 +437,7 @@ function Editor({
       await send("question", selected, question);
       setQuestion("");
       view.localStorage.removeItem(draftKey);
+      view.localStorage.removeItem(previousDraftKey);
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -745,8 +753,8 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
       const response = await view.fetch(route, {
         method: body === undefined ? "GET" : "POST",
         headers: {
-          "x-annotate-token": token,
-          ...(review.current ? { "x-annotate-review": review.current } : {}),
+          "x-thinklink-token": token,
+          ...(review.current ? { "x-thinklink-review": review.current } : {}),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -1028,8 +1036,8 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
                 `/api/presence?client=${encodeURIComponent(client.current)}`,
                 {
                   headers: {
-                    "x-annotate-token": token,
-                    "x-annotate-review": review.current,
+                    "x-thinklink-token": token,
+                    "x-thinklink-review": review.current,
                   },
                   signal: controller.signal,
                 },
@@ -1247,7 +1255,7 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         send(editorPath, kind, targetId, question)
       }
       ownerDocument={ownerDocument}
-      draftPrefix={`annotate-explain:${reviewId}`}
+      draftPrefix={`thinklink-explain:${reviewId}`}
       closed={closed}
       active={key(sceneIds(editorPath)) === key(sceneIds(path))}
       searchSources={searchSources}
