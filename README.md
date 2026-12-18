@@ -49,11 +49,11 @@ I asked:
 
 **Overview**
 
-![ThinkLink repository overview diagram](docs/images/thinklink-repo-overview.png)
+![ThinkLink repository map showing the plan hook, CLI, local dashboard, Markdown review, and Explain editor](docs/images/thinklink-repo-overview.png)
 
-And drilled down into the hook adapter:
+**Drill-down: Automatic plan hook**
 
-![Plan interception and re-entry diagram](docs/images/thinklink-hook-drill-down.png)
+![Automatic plan hook flowchart showing when ThinkLink reuses a review, creates a new one, or returns control to the agent](docs/images/thinklink-hook-drill-down.png)
 
 ## Privacy
 
