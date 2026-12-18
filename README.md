@@ -31,14 +31,6 @@ node bin\thinklink.js install
 - **Sessions:** Use the sidebar to switch between reviews and find earlier sessions. Drafts stay separate.
 - **Turn plan reviews on or off:** Use `/thinklink on`, `/thinklink off`, or `/thinklink status`.
 
-## Review in the browser
-
-I opened this README for review:
-
-> `/thinklink Open ReadMe.md, I want to make some changes to it`
-
-![ThinkLink Markdown review with comments](docs/images/thinklink-markdown-review.png)
-
 ## ThinkLink, explained by ThinkLink
 
 If you can understand what this repo does by looking at this diagram, **ThinkLink** is for you.
@@ -54,6 +46,14 @@ I asked:
 **Drill-down: Automatic plan hook**
 
 ![Automatic plan hook flowchart showing when ThinkLink reuses a review, creates a new one, or returns control to the agent](docs/images/thinklink-hook-drill-down.png)
+
+## Review in the browser
+
+I used ThinkLink to refine an earlier agent-generated README. Quick feedback in context also helped me fix a few bugs along the way.
+
+> `/thinklink Open ReadMe.md, I want to make some changes to it`
+
+![ThinkLink Markdown review with comments](docs/images/thinklink-markdown-review.png)
 
 ## Privacy
 
