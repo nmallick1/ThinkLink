@@ -591,20 +591,27 @@ test('installer is idempotent and uninstall removes only our entries', () => {
   const saved = process.env.COPILOT_HOME;
   delete process.env.COPILOT_HOME;
   try {
-    for (let i = 0; i < 2; i++) assert.equal(cli(['install', '--harness', 'copilot,claude,cursor', '--home', h]).code, 0);
+    for (let i = 0; i < 2; i++) assert.equal(cli(['install', '--harness', 'copilot,claude,codex,cursor', '--home', h]).code, 0);
     const s = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
     assert.equal(s.model, 'x');
     assert.equal(s.hooks.PreToolUse.length, 2, 'one user hook + one ThinkLink hook, no duplicates');
     assert.match(s.hooks.PreToolUse[1].hooks[0].command, /thinklink\.js/);
+    for (const event of ['UserPromptSubmit', 'Stop']) assert.equal(s.hooks[event].length, 1, `one Claude ${event} hook`);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(h, '.codex', 'hooks.json'), 'utf8')).hooks).sort(), ['PreToolUse', 'Stop', 'UserPromptSubmit']);
+    assert.match(fs.readFileSync(path.join(h, '.claude', 'commands', 'thinklink.md'), 'utf8'), /thinklink\.js" last --request/);
+    assert.match(fs.readFileSync(path.join(h, '.codex', 'prompts', 'thinklink.md'), 'utf8'), /thinklink\.js" last --request/);
+    const skill = fs.readFileSync(path.join(h, '.copilot', 'skills', 'thinklink', 'SKILL.md'), 'utf8');
+    assert.doesNotMatch(skill, /last --request|{{LAST_REPLY_STEP}}/, 'Copilot hooks do not send reply text');
     assert.equal(fs.readFileSync(path.join(h, '.claude', 'commands', 'annotate.md'), 'utf8'), 'legacy command');
     assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'thinklink.md')));
     assert.ok(fs.existsSync(path.join(h, '.copilot', 'hooks', 'thinklink.json')));
     assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'annotate.json')));
     assert.ok(fs.readFileSync(path.join(h, '.copilot', 'skills', 'thinklink', 'SKILL.md'), 'utf8').startsWith('---\nname: thinklink'));
     assert.ok(!fs.existsSync(path.join(h, '.cursor')), 'cursor needs --allow-cursor');
-    cli(['uninstall', '--harness', 'copilot,claude', '--home', h]);
+    cli(['uninstall', '--harness', 'copilot,claude,codex', '--home', h]);
     const u = JSON.parse(fs.readFileSync(path.join(h, '.claude', 'settings.json'), 'utf8'));
     assert.deepEqual(u.hooks, { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] }] });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(h, '.codex', 'hooks.json'), 'utf8')).hooks, undefined);
     assert.ok(!fs.existsSync(path.join(h, '.copilot', 'hooks', 'thinklink.json')));
     assert.ok(fs.existsSync(path.join(h, '.claude', 'commands', 'annotate.md')));
   } finally { process.env.COPILOT_HOME = saved; }
@@ -714,6 +721,48 @@ test('thinklink entry point attaches session context', async () => {
   });
   const sidecar = core.readJson(path.join(core.home(), 'inbox', `thinklink-${request}.md.context.json`));
   assert.equal(sidecar.session, 'context-session');
+});
+
+test('stop-hook reply opens without agent copy only when it is the previous turn', async () => {
+  const lastFor = async (harness, session, request, toolEvent) => {
+    await hookAsync(harness, toolEvent({ command: `node "${BIN}" last --request ${request}` }));
+    return cli(['last', '--request', request, '--no-browser']);
+  };
+  const claudeTool = session => input => ({ session_id: session, cwd: HOME, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: input });
+  const codexTool = session => input => ({ session_id: session, turn_id: 't', cwd: HOME, hook_event_name: 'PreToolUse', permission_mode: 'default', tool_name: 'Bash', tool_input: input });
+  const reply = '# Answer\n\nExact **reply** text.\n';
+  for (const [harness, tool, request] of [['claude', claudeTool, '11111111-2222-3333-4444-555555555555'], ['codex', codexTool, '11111111-2222-3333-4444-666666666666']]) {
+    const session = `${harness}-last`;
+    const ev = name => ({ session_id: session, cwd: HOME, hook_event_name: name, permission_mode: 'default' });
+    assert.deepEqual((await hookAsync(harness, { ...ev('UserPromptSubmit'), prompt: 'explain' })).json, {});
+    assert.deepEqual((await hookAsync(harness, { ...ev('Stop'), stop_hook_active: false, last_assistant_message: reply })).json, {});
+    await hookAsync(harness, { ...ev('UserPromptSubmit'), prompt: '/thinklink' });
+    const r = await lastFor(harness, session, request, tool(session));
+    assert.equal(r.code, 0, r.err);
+    const meta = review.getMeta(r.out.match(/Review (r-[a-f0-9]+)/)[1]);
+    assert.equal(meta.session, session);
+    assert.equal(meta.harness, harness);
+    assert.equal((await review.request(meta, 'GET', '/api/doc')).json.doc, reply);
+  }
+
+  // An interrupted turn has no Stop event, so the saved reply is stale.
+  const ev = name => ({ session_id: 'claude-stale', cwd: HOME, hook_event_name: name });
+  await hookAsync('claude', { ...ev('UserPromptSubmit'), prompt: 'one' });
+  await hookAsync('claude', { ...ev('Stop'), last_assistant_message: 'old reply' });
+  await hookAsync('claude', { ...ev('UserPromptSubmit'), prompt: 'interrupted' });
+  await hookAsync('claude', { ...ev('UserPromptSubmit'), prompt: '/thinklink' });
+  assert.match((await lastFor('claude', 'claude-stale', '11111111-2222-3333-4444-777777777777', claudeTool('claude-stale'))).out, /^UNAVAILABLE: The saved reply is not from the previous turn/);
+
+  const empty = name => ({ session_id: 'codex-empty', cwd: HOME, hook_event_name: name, permission_mode: 'default' });
+  await hookAsync('codex', { ...empty('UserPromptSubmit'), prompt: 'one' });
+  await hookAsync('codex', { ...empty('Stop'), last_assistant_message: null });
+  await hookAsync('codex', { ...empty('UserPromptSubmit'), prompt: '/thinklink' });
+  assert.match((await lastFor('codex', 'codex-empty', '11111111-2222-3333-4444-888888888888', codexTool('codex-empty'))).out, /^UNAVAILABLE: The previous turn ended without reply text/);
+
+  const copilot = await lastFor('copilot', 'copilot-last', '11111111-2222-3333-4444-999999999999',
+    input => ({ sessionId: 'copilot-last', cwd: HOME, toolName: 'powershell', toolArgs: input }));
+  assert.match(copilot.out, /^UNAVAILABLE: The copilot harness does not send the reply text/);
+  assert.match(cli(['last', '--request', '11111111-2222-3333-4444-aaaaaaaaaaaa']).out, /^UNAVAILABLE/, 'no session hook');
 });
 
 test('edit preview returns selected-review diff without changing the saved document or decision', async () => {

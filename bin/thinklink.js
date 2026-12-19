@@ -11,6 +11,9 @@ Usage:
   thinklink path [--request UUID]         Print a new file path to write content to
   thinklink open <file> [--title T] [--session ID] [--harness H] [--session-title T] [--base-dir DIR] [--previous ID] [--no-browser]
                                          Start a review; prints the review id and URL
+  thinklink last --request UUID [--title T] [--no-browser]
+                                         Open the previous reply saved by a Claude Code or Codex stop hook;
+                                         prints UNAVAILABLE when that reply is not known for certain
   thinklink reopen <id> [--no-browser]     Reopen an existing review and its dashboard
   thinklink wait <id> [--timeout S]       Wait up to S seconds (default 100) for a decision
                                          Prints APPROVED, FEEDBACK, DEFERRED, CLOSED or PENDING
@@ -46,6 +49,21 @@ function flags(argv) {
   return out;
 }
 
+async function openDoc(file, content, f, fallbackTitle) {
+  const { openReview } = require('../lib/review');
+  const title = typeof f.title === 'string' ? f.title : (content.match(/^#\s+(.+)$/m) || [])[1] || fallbackTitle;
+  const context = core.readJson(`${path.resolve(file)}.context.json`, {}) || {};
+  const session = typeof f.session === 'string' ? f.session : context.session;
+  if (!session) throw new Error('A real session ID is required. Use --session <id> or path --request <UUID> with an installed session hook.');
+  const sessionContext = context.session === session ? context : {};
+  const r = await openReview({ content, title, session, harness: f.harness || sessionContext.harness,
+    sessionTitle: f['session-title'] || title, kind: f.plan ? 'plan' : 'doc',
+    source: path.resolve(file), cwd: process.cwd(), sessionCwd: sessionContext.cwd,
+    baseDir: f['base-dir'], previousReview: f.previous, open: !f['no-browser'] });
+  console.log(`Review ${r.id} is open in the browser: ${r.url}`);
+  console.log(`Next, run: node "${BIN}" wait ${r.id} --timeout 100`);
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const f = flags(rest);
@@ -66,18 +84,20 @@ async function main() {
       if (!file) throw new Error('Usage: thinklink open <file> [--title T]');
       const content = fs.readFileSync(file, 'utf8');
       if (!content.trim()) throw new Error(`${file} is empty`);
-      const { openReview } = require('../lib/review');
-      const title = typeof f.title === 'string' ? f.title : (content.match(/^#\s+(.+)$/m) || [])[1] || path.basename(file);
-      const context = core.readJson(`${path.resolve(file)}.context.json`, {}) || {};
-      const session = typeof f.session === 'string' ? f.session : context.session;
-      if (!session) throw new Error('A real session ID is required. Use --session <id> or path --request <UUID> with an installed session hook.');
-      const sessionContext = context.session === session ? context : {};
-      const r = await openReview({ content, title, session, harness: f.harness || sessionContext.harness,
-        sessionTitle: f['session-title'] || title, kind: f.plan ? 'plan' : 'doc',
-        source: path.resolve(file), cwd: process.cwd(), sessionCwd: sessionContext.cwd,
-        baseDir: f['base-dir'], previousReview: f.previous, open: !f['no-browser'] });
-      console.log(`Review ${r.id} is open in the browser: ${r.url}`);
-      console.log(`Next, run: node "${BIN}" wait ${r.id} --timeout 100`);
+      await openDoc(file, content, f, path.basename(file));
+      return;
+    }
+    case 'last': {
+      if (typeof f.request !== 'string' || !/^[a-f0-9-]{16,64}$/i.test(f.request)) throw new Error('Use a unique UUID for --request');
+      const file = path.join(core.mkdirp(path.join(core.home(), 'inbox')), `thinklink-${f.request}.md`);
+      const context = core.readJson(`${file}.context.json`, {}) || {};
+      const r = require('../lib/last-reply').lastReply(context.harness, context.session);
+      if (!r.text) {
+        console.log(`UNAVAILABLE: ${r.reason} Repeat your previous reply word for word and continue with the normal steps.`);
+        return;
+      }
+      fs.writeFileSync(file, r.text, { mode: 0o600 });
+      await openDoc(file, r.text, f, 'Previous reply');
       return;
     }
     case 'explain-open': {

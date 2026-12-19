@@ -249,6 +249,66 @@
     return [...new Set([...render(md).matchAll(/data-file-ref="([^"]+)"/g)].map(match => decodeURIComponent(match[1])))];
   }
 
+  // ---------- Source highlighting for comment boxes ----------
+  // Returns HTML with exactly the same characters as the source, so it can sit behind a transparent
+  // textarea. Styles must not change glyph widths, or the caret and the text drift apart.
+  const mark = s => s ? `<span class="md-mark">${esc(s)}</span>` : '';
+  const span = (cls, html) => `<span class="${cls}">${html}</span>`;
+  const INLINE_SOURCE = /(`+)([^\n]*?)\1(?!`)|(\*\*|__)(?=\S)([^\n]*?\S)\3|~~(?=\S)([^\n]*?\S)~~|\[([^\]\n]+)\]\(([^)\n]*)\)|(^|[^\w*])\*(?=[^*\s])([^*\n]*?[^*\s]|[^*\s])\*(?![\w*])|(^|[^\w_])_(?=[^_\s])([^_\n]*?[^_\s]|[^_\s])_(?!\w)/g;
+  function highlightInline(text) {
+    let out = '', last = 0, m;
+    INLINE_SOURCE.lastIndex = 0;
+    const parts = [];
+    while ((m = INLINE_SOURCE.exec(text))) parts.push(m);
+    for (const m of parts) {
+      out += esc(text.slice(last, m.index));
+      if (m[1]) out += mark(m[1]) + span('md-code', esc(m[2])) + mark(m[1]);
+      else if (m[3]) out += mark(m[3]) + span('md-b', highlightInline(m[4])) + mark(m[3]);
+      else if (m[5] !== undefined) out += mark('~~') + span('md-s', highlightInline(m[5])) + mark('~~');
+      else if (m[6] !== undefined) out += mark('[') + span('md-a', highlightInline(m[6])) + mark(`](${m[7]})`);
+      else if (m[9] !== undefined) out += esc(m[8]) + mark('*') + span('md-i', highlightInline(m[9])) + mark('*');
+      else out += esc(m[10]) + mark('_') + span('md-i', highlightInline(m[11])) + mark('_');
+      last = m.index + m[0].length;
+    }
+    return out + esc(text.slice(last));
+  }
+  function highlightSource(text) {
+    let fence = null;
+    const html = String(text).split('\n').map(line => {
+      const f = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (fence) {
+        if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+        return f && !fence ? mark(line) : span('md-code', esc(line));
+      }
+      if (f) { fence = f[1]; return mark(line); }
+      let m;
+      if ((m = line.match(/^( {0,3}#{1,6})(\s+)(.*)$/))) return mark(m[1]) + m[2] + span('md-h', highlightInline(m[3]));
+      if ((m = line.match(/^( {0,3}>\s?)(.*)$/))) return mark(m[1]) + span('md-q', highlightInline(m[2]));
+      if ((m = line.match(/^(\s*)([-*+]|\d+[.)])(\s+)(.*)$/))) return esc(m[1]) + mark(m[2]) + m[3] + highlightInline(m[4]);
+      if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line) && line.includes('-')) return mark(line);
+      return highlightInline(line);
+    }).join('\n');
+    // A trailing newline adds no line box in a div, but it does in a textarea.
+    return String(text).endsWith('\n') ? `${html} ` : html;
+  }
+  const MIRRORED = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing',
+    'textIndent', 'tabSize', 'boxSizing', 'paddingTop', 'paddingLeft', 'paddingBottom',
+    'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderTopLeftRadius',
+    'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'];
+  // Places the highlight layer exactly behind the textarea and matches its text box and scroll.
+  function syncHighlight(textarea, backdrop) {
+    const cs = textarea.ownerDocument.defaultView.getComputedStyle(textarea);
+    for (const p of MIRRORED) backdrop.style[p] = cs[p];
+    const scrollbar = textarea.offsetWidth - textarea.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    backdrop.style.paddingRight = `${parseFloat(cs.paddingRight) + Math.max(0, scrollbar)}px`;
+    backdrop.style.left = `${textarea.offsetLeft}px`;
+    backdrop.style.top = `${textarea.offsetTop}px`;
+    backdrop.style.width = `${textarea.offsetWidth}px`;
+    backdrop.style.height = `${textarea.offsetHeight}px`;
+    backdrop.scrollTop = textarea.scrollTop;
+    backdrop.scrollLeft = textarea.scrollLeft;
+  }
+
   // ---------- Decision rules (F10) ----------
   const DEFAULT_PHRASES = ['lgtm', 'looks good', 'looks good to me', 'all good', 'approved', 'approve',
     'ship it', 'go ahead', 'proceed', 'ok', 'okay', 'perfect', '👍', '✅'];
@@ -326,7 +386,7 @@
     return { text, markers };
   }
 
-  const api = { esc, inline, render, fileReferences, localFile, isApproval, decide, DEFAULT_PHRASES, sourceProjection, sourceWithoutMarkers, editProjection };
+  const api = { esc, inline, render, highlightSource, syncHighlight, fileReferences, localFile, isApproval, decide, DEFAULT_PHRASES, sourceProjection, sourceWithoutMarkers, editProjection };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ThinkLinkShared = api;
 })(typeof self !== 'undefined' ? self : this);

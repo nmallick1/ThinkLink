@@ -85,6 +85,124 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+.markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.markdown > *,
+.feedback .markdown > p {
+  margin: 0 0 6px;
+}
+.markdown > :last-child,
+.feedback .markdown > p:last-child {
+  margin-bottom: 0;
+}
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 15px;
+}
+.markdown :is(ul, ol) {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+.markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--color-surface-low);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9em;
+}
+.markdown pre {
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--color-surface-low);
+  white-space: pre-wrap;
+  overflow: auto;
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+.markdown blockquote {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--default-border-color);
+  color: var(--color-gray-60);
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown :is(th, td) {
+  padding: 2px 6px;
+  border: 1px solid var(--default-border-color);
+}
+.markdown a {
+  color: var(--link-color);
+  user-select: text;
+}
+.markdown details > summary {
+  cursor: pointer;
+}
+.mdEdit {
+  position: relative;
+  flex-shrink: 0;
+}
+.feedback .mdEdit textarea.mdInput {
+  display: block;
+  position: relative;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text-primary-color);
+}
+.mdInput::placeholder {
+  color: var(--color-gray-60);
+}
+.mdInput::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--color-primary) 30%, transparent);
+}
+.mdBackdrop {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-style: solid;
+  border-color: transparent;
+  background: var(--island-bg-color);
+  color: var(--text-primary-color);
+}
+.mdBackdrop :global(.md-mark) {
+  color: var(--color-gray-60);
+  opacity: 0.75;
+}
+.mdBackdrop :global(:is(.md-b, .md-h)) {
+  text-shadow: 0.35px 0 0 currentColor, -0.35px 0 0 currentColor;
+}
+.mdBackdrop :global(:is(.md-h, .md-a)) {
+  color: var(--link-color);
+}
+.mdBackdrop :global(.md-a) {
+  text-decoration: underline;
+}
+.mdBackdrop :global(.md-i) {
+  color: #2f9e44;
+}
+.mdBackdrop :global(.md-s) {
+  text-decoration: line-through;
+}
+.mdBackdrop :global(.md-q) {
+  color: var(--color-gray-60);
+}
+.mdBackdrop :global(.md-code) {
+  border-radius: 3px;
+  background: var(--color-surface-low);
+}
+.requestText {
+  font-weight: 600;
 }
 .feedback h2 {
   margin: 0;
@@ -265,6 +383,15 @@
 .answers {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.requestStatus {
+  color: var(--color-gray-60);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app:global(.theme--dark) .requestStatus {
+  color: var(--color-gray-40);
 }
 .answerSeparator {
   margin: 0 0 12px;

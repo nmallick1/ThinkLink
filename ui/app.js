@@ -1,7 +1,7 @@
 // Review page logic. Vanilla JS, no external assets.
 (function () {
   'use strict';
-  const { render, decide, sourceProjection, sourceWithoutMarkers, editProjection } = window.ThinkLinkShared;
+  const { render, highlightSource, syncHighlight, decide, sourceProjection, sourceWithoutMarkers, editProjection } = window.ThinkLinkShared;
   const $ = id => document.getElementById(id);
   const fragment = new URLSearchParams(location.hash.slice(1));
   const token = fragment.get('t') || '';
@@ -397,7 +397,71 @@
       choices.append(button);
     });
     picker.append(summary, choices);
-    return el('div', { className: 'emoji-field' }, [textarea, picker]);
+    return el('div', { className: 'emoji-field' }, [markdownEditor(textarea), picker]);
+  }
+
+  // ---------- Markdown highlighting inside comment boxes ----------
+  // A highlighted copy of the text sits behind the transparent textarea, like a code editor.
+  function markdownEditor(textarea) {
+    const backdrop = el('div', { className: 'md-backdrop' });
+    backdrop.setAttribute('aria-hidden', 'true');
+    textarea.classList.add('md-input');
+    const sync = () => {
+      if (backdrop.source !== textarea.value) { backdrop.innerHTML = highlightSource(textarea.value); backdrop.source = textarea.value; }
+      syncHighlight(textarea, backdrop);
+    };
+    textarea.mdSync = sync;
+    textarea.addEventListener('input', sync);
+    textarea.addEventListener('scroll', sync);
+    new ResizeObserver(sync).observe(textarea);
+    requestAnimationFrame(sync);
+    return el('div', { className: 'md-edit' }, [backdrop, textarea]);
+  }
+  function refreshHighlights() { document.querySelectorAll('.md-input').forEach(t => t.mdSync()); }
+
+  // ---------- resizable side panels ----------
+  function resizable(handle, { name, initial, min, max, grow }) {
+    const key = `thinklink:${name}-width`;
+    let width = initial;
+    const apply = next => {
+      width = Math.round(Math.min(Math.max(min, max()), Math.max(min, next)));
+      document.documentElement.style.setProperty(`--${name}-width`, `${width}px`);
+      handle.setAttribute('aria-valuemin', String(min));
+      handle.setAttribute('aria-valuemax', String(Math.round(Math.max(min, max()))));
+      handle.setAttribute('aria-valuenow', String(width));
+      handle.setAttribute('aria-valuetext', `${width} pixels`);
+    };
+    const persist = () => { try { localStorage.setItem(key, String(width)); } catch { /* ignore */ } };
+    let stored = 0;
+    try { stored = Number(localStorage.getItem(key)) || 0; } catch { /* ignore */ }
+    apply(stored || initial);
+    let drag = null;
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, width };
+      handle.focus();
+      handle.setPointerCapture(e.pointerId);
+      document.body.classList.add('resizing');
+    });
+    handle.addEventListener('pointermove', e => {
+      if (drag && drag.id === e.pointerId) apply(drag.width + (e.clientX - drag.x) * grow);
+    });
+    const end = () => { if (!drag) return; drag = null; document.body.classList.remove('resizing'); persist(); };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+    handle.addEventListener('dblclick', () => { apply(initial); persist(); });
+    handle.addEventListener('keydown', e => {
+      const step = e.shiftKey ? 50 : 10;
+      const next = e.key === 'ArrowRight' ? width + step * grow : e.key === 'ArrowLeft' ? width - step * grow
+        : e.key === 'Home' ? min : e.key === 'End' ? max() : null;
+      if (next === null) return;
+      e.preventDefault();
+      apply(next);
+      persist();
+    });
+    window.addEventListener('resize', () => apply(width));
   }
 
   function drawComments() {
@@ -421,7 +485,7 @@
         ...(imgs.length ? [el('div', { className: 'attachments' }, imgs)] : []), el('div', { className: 'row' }, [del])]);
       card.dataset.commentId = c.id;
       return card;
-    }));
+    }).reverse());
     $('ccount').textContent = S.comments.length ? `(${S.comments.length})` : '';
     updateLayout();
     if (S.editing) { projectEditor(); updateEditReview(); }
@@ -460,10 +524,12 @@
   function updateLayout() {
     const showComments = S.comments.length > 0 || !$('newc').hidden;
     $('comments-pane').hidden = !showComments;
+    $('comments-resize').hidden = !showComments;
     $('main').classList.toggle('with-comments', showComments);
   }
   function refresh() {
     updateLayout();
+    refreshHighlights();
     if (!S.meta || S.done) return;
     const sub = submission('done');
     const draftText = !$('newc').hidden ? $('newc-text').value.trim() : '';
@@ -860,6 +926,10 @@
       const next = textarea.nextSibling;
       parent.insertBefore(emojiField(textarea), next);
     });
+    resizable($('sessions-resize'), { name: 'sessions', initial: 260, min: 180, grow: 1,
+      max: () => Math.min(600, innerWidth - 480) });
+    resizable($('comments-resize'), { name: 'comments', initial: 360, min: 260, grow: -1,
+      max: () => Math.min(800, innerWidth - document.querySelector('.sessions').getBoundingClientRect().width - 400) });
     applyReview();
     watchPresence();
     navigateAnchor(fragment);

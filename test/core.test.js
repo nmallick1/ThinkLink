@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const path = require('node:path');
 const core = require('../lib/core');
-const { render, fileReferences, sourceProjection, sourceWithoutMarkers, editProjection } = require('../ui/shared');
+const { render, highlightSource, fileReferences, sourceProjection, sourceWithoutMarkers, editProjection } = require('../ui/shared');
 
 test('data directory defaults to thinklink and honors explicit overrides', () => {
   const previous = process.env.THINKLINK_HOME;
@@ -146,6 +146,16 @@ test('emphasis can surround inline code without exposing literal Markdown or uns
   assert.doesNotMatch(html, /<tag>/);
   assert.match(render('**`details.md`**'), /<strong><span class="file-reference"[^>]*><code>details\.md<\/code><\/span><\/strong>/);
   assert.match(render('[`safe`](https://example.com)'), /<a href="https:\/\/example.com"[^>]*><code>safe<\/code><\/a>/);
+});
+
+test('comment box highlighting keeps every source character and escapes HTML', () => {
+  const text = '# Title\n**bold** and *it* and _it_ `code` ~~gone~~ [link](https://x.y)\n- item\n> quote\n```\n<b>x</b>\n```\nsnake_case 2*3*4 <img src=x>\n';
+  const html = highlightSource(text);
+  const plain = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  assert.equal(plain, `${text} `, 'the text layer must match the textarea exactly');
+  for (const cls of ['md-h', 'md-b', 'md-i', 'md-code', 'md-s', 'md-a', 'md-q', 'md-mark']) assert.match(html, new RegExp(`class="${cls}"`));
+  assert.doesNotMatch(html, /<img|<b>/);
+  assert.doesNotMatch(highlightSource('snake_case_name and 2*3*4'), /md-i/);
 });
 
 test('markdown renders safe details and setext headings', () => {

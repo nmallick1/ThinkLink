@@ -30,6 +30,7 @@ import { compareScenes, descendantChanges } from "./status";
 import { editorDefaults, withDiagramDefaults } from "./defaults";
 import { FeedbackSidebar, feedbackSidebarState } from "./FeedbackSidebar";
 import { useSidebarWidth } from "./SidebarResizeHandle";
+import { Markdown, MarkdownTextarea } from "./markdown";
 import {
   acceptRedraw,
   availableRedraws,
@@ -219,6 +220,24 @@ function Editor({
   >([]);
   const canvas = useRef<HTMLDivElement>(null);
   const sidebar = useSidebarWidth(canvas, sidebarWidth);
+  useEffect(() => {
+    // Excalidraw copies selected canvas elements on Ctrl+C. Let selected sidebar text copy instead.
+    const copyText = (event: ClipboardEvent) => {
+      const selection = view.getSelection();
+      const node = selection?.isCollapsed ? null : selection?.anchorNode;
+      const element =
+        node && (node.nodeType === 1 ? (node as Element) : node.parentElement);
+      if (element?.closest(`.${styles.feedback}`)) {
+        event.stopImmediatePropagation();
+      }
+    };
+    view.addEventListener("copy", copyText, true);
+    view.addEventListener("cut", copyText, true);
+    return () => {
+      view.removeEventListener("copy", copyText, true);
+      view.removeEventListener("cut", copyText, true);
+    };
+  }, [view]);
   const evidenceDialog = useRef<HTMLDialogElement>(null);
   const [initialElements] = useState(() => sceneElements(scene));
   const [initialData] = useState(() => async () => {
@@ -525,7 +544,7 @@ function Editor({
             <label htmlFor={`question-${key(ids)}`}>
               Question or requested change
             </label>
-            <textarea
+            <MarkdownTextarea
               id={`question-${key(ids)}`}
               wrap="soft"
               value={question}
@@ -573,35 +592,57 @@ function Editor({
             {requests
               .filter((request) => key(request.path) === key(ids))
               .reverse()
-              .map((request, index) => (
-                <div className={styles.answers} key={request.id}>
-                  {index === 1 && <hr className={styles.answerSeparator} />}
-                  <strong>
-                    {request.kind === "question"
-                      ? request.question
-                      : `Drill down: ${request.targetId}`}
-                  </strong>
-                  {(request.status !== "pending" || closed) && (
-                    <p>{request.answer || "No reply was received."}</p>
-                  )}
-                  {redrawIds.includes(request.id) && (
-                    <div className={styles.redrawNotice} role="status">
-                      <p>
-                        Redraw ready. Reload replaces this diagram's current
-                        content. You will be warned before nested diagrams are
-                        removed.
+              .map((request, index) => {
+                const requestStatus =
+                  !closed &&
+                  request.status === "pending" &&
+                  request.kind === "drill-down" &&
+                  request.targetId
+                    ? `Requested details for ${labelFor(
+                        api?.getSceneElements() ?? sceneElements(scene),
+                        request.targetId,
+                      ).replace(/\s+/g, " ")}.`
+                    : "";
+                return (
+                  <div className={styles.answers} key={request.id}>
+                    {index === 1 && <hr className={styles.answerSeparator} />}
+                    {requestStatus && (
+                      <p className={styles.requestStatus} title={requestStatus}>
+                        {requestStatus}
                       </p>
-                      <Button
-                        className={styles.sendFeedback}
-                        onSelect={() => reloadRedraw(request.id)}
-                        disabled={closed || redrawBusy}
-                      >
-                        Reload diagram
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
+                    )}
+                    {request.kind === "question" ? (
+                      <Markdown
+                        className={styles.requestText}
+                        text={request.question}
+                      />
+                    ) : (
+                      <strong>{`Drill down: ${request.targetId}`}</strong>
+                    )}
+                    {(request.status !== "pending" || closed) && (
+                      <Markdown
+                        text={request.answer || "No reply was received."}
+                      />
+                    )}
+                    {redrawIds.includes(request.id) && (
+                      <div className={styles.redrawNotice} role="status">
+                        <p>
+                          Redraw ready. Reload replaces this diagram's current
+                          content. You will be warned before nested diagrams are
+                          removed.
+                        </p>
+                        <Button
+                          className={styles.sendFeedback}
+                          onSelect={() => reloadRedraw(request.id)}
+                          disabled={closed || redrawBusy}
+                        >
+                          Reload diagram
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </FeedbackSidebar>
         </Excalidraw>
         {searchAncestors.map((item) => (
@@ -1152,11 +1193,9 @@ function App({ ownerDocument }: { ownerDocument: Document }) {
         const wasFinished = explorationFinished.current;
         await send(base, "drill-down", item.id);
         setMessage(
-          `Requested details for ${item.title}.${
-            wasFinished
-              ? " Run /thinklink explain in the agent session to resume replies."
-              : ""
-          }`,
+          wasFinished
+            ? "Run /thinklink explain in the agent session to resume replies."
+            : "",
         );
       }
     } catch (e) {

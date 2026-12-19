@@ -2,40 +2,30 @@
 
 ## Diagram design
 
-Choose the visual form that makes the answer easiest to understand. Use a
-flowchart for steps and decisions, a data-flow diagram for data moving between
-actors, processes and stores, a system diagram for components and their
-relationships, or another suitable form. Combine forms when that makes the
-explanation clearer. Choose separately for each scene; a detail need not use
-the same form as the overview.
-
-Choose a horizontal, vertical or hybrid layout based on the content. Use the
-available canvas space to make the reading order, direction and relationships
-clear, not to pack everything into a small area. Group related items, leave
-space between them, avoid overlapping boxes and crossing arrows where practical,
-and keep labels readable. Use short labels and brief notes where they clarify
-the picture. Label flows or connections when their meaning is not obvious.
-
-Make the overview useful on its own. Show the important components or steps,
-their responsibilities, and the flows and decisions that answer the question.
-Do not compress distinct parts into a few generic boxes merely to keep the
-overview short. Split broad boxes where the resulting parts explain the subject
-more clearly, using as many boxes as the content needs without a fixed quota.
-Before moving information to a detail scene, check whether it can fit clearly
-in the overview. Use drill-down when the extra detail would make the scene
-crowded, not for the basic explanation. Detail scenes are optional and can be
-requested later.
-
-Use the supported shapes and arrows to express the chosen form; do not imply
-that a shape has a formal meaning it does not have. Make arrow direction match
-the relationship shown. Distinguish observed behavior from proposals, and do
-not invent relationships or evidence. Check each scene's coordinates and
-bindings before opening the review; layout is authored by the agent, not
-automatically arranged.
-
-Leave space around the content, including above headings for the editor
-toolbar. Keep standalone text short or use explicit line breaks so it fits
-the canvas. Size boxes to fit their labels.
+1. Identify what the user needs to understand, decide or do. Gather the
+   evidence needed to answer accurately.
+2. Model the answer before choosing a visual form or writing coordinates.
+   Identify the essential information and how it relates. Include relevant
+   distinctions, dependencies, alternatives and outcomes. Check the model
+   against the question and evidence; do not invent or merge relationships.
+3. Choose the visual form, detail and layout that make the model easiest to
+   understand, not easiest to generate. Choose independently for each scene.
+4. Put the essential answer in the overview. Use drill-downs where they
+   improve clarity or provide useful focused detail. Do not hide essential
+   information or add content merely to fill space.
+5. Express important relationships directly and clearly. Where alternatives
+   or outcomes matter, show how they relate rather than hiding them in notes.
+   Use shapes and connections consistently; make their direction and meaning
+   clear. Distinguish observed behavior from proposals.
+6. Arrange each scene for readability. Group related content, leave space,
+   avoid overlaps and crossing connections where practical, and size text and
+   boxes to fit. Leave room above headings for the editor toolbar. Layout is
+   authored by the agent, not automatically arranged.
+7. Check the diagram against the model, evidence and question. Confirm the
+   overview stands on its own and preserves important distinctions. When
+   possible, inspect the rendered result for clipped text, obscured content
+   and unclear connections. Fix problems; report if visual inspection was not
+   possible.
 
 The editor defaults to Architect sloppiness, Round edges and Small (16 px)
 text, including box labels. Omit these style properties to use the defaults.
