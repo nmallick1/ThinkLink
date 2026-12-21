@@ -57,6 +57,7 @@ aside { padding:16px; position:sticky; top:56px; align-self:start; max-height:ca
 aside h2 { font-size:14px; margin:12px 0 6px; } .count { color:var(--muted); font-weight:normal; }
 .help { color:var(--muted); font-size:13px; margin:0 0 8px; }
 aside textarea, #overall { width:100%; font:inherit; font-size:14px; padding:6px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; resize:vertical; }
+#overall { min-height:4.5em; }
 .emoji-field { position:relative; }
 .emoji-field textarea { padding-right:38px; }
 .emoji-picker { position:absolute; right:5px; bottom:8px; z-index:2; }
