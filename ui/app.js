@@ -1,7 +1,7 @@
 // Review page logic. Vanilla JS, no external assets.
 (function () {
   'use strict';
-  const { render, highlightSource, syncHighlight, decide, sourceProjection, sourceWithoutMarkers, editProjection } = window.ThinkLinkShared;
+  const { render, highlightSource, syncHighlight, decide, sourceProjection, sourceWithoutMarkers, editProjection, diffLines } = window.ThinkLinkShared;
   const $ = id => document.getElementById(id);
   const fragment = new URLSearchParams(location.hash.slice(1));
   const token = fragment.get('t') || '';
@@ -78,7 +78,7 @@
       $('newc').hidden = false;
       $('newc-text').value = d.composer.text || '';
       $('newc-quote').textContent = S.sel.quote;
-      $('newc-path').textContent = pathText(S.sel.path);
+      $('newc-path').textContent = anchorLabel(S.sel);
     }
     const restoredId = selectedId;
     S.images.forEach(im => api(`/api/image/${encodeURIComponent(im.name)}`).then(r => (r.ok ? r.blob() : null))
@@ -131,7 +131,9 @@
       $('main').hidden = false; $('final').hidden = true;
       $('btn-edit').textContent = 'Edit text';
       document.querySelectorAll('header button').forEach(b => { b.disabled = false; });
+      resetChanges();
       applyReview();
+      showTab(C.tab);
       watchPresence();
       history.replaceState(null, '', `${location.pathname}#${new URLSearchParams({ t: token, review: selectedId })}`);
       drawSessions();
@@ -297,6 +299,7 @@
     markSelection();
   }
   function rootsFor(anchor) {
+    if (anchor.diff) return [];
     return anchor.file ? [...$('doc').querySelectorAll('.embedded-doc')].filter(root => root.dataset.fileId === anchor.file) : [$('doc')];
   }
   function annotationRoot(node) {
@@ -340,6 +343,8 @@
     CSS.highlights.set('active-selection', new Highlight(...(range ? [range] : [])));
   }
   async function flash(comment) {
+    if (comment.diff) { flashDiff(comment); return; }
+    if (C.tab !== 'doc') showTab('doc');
     const reviewId = selectedId;
     if (comment.file) {
       for (const id of comment.fileTrail || [comment.file]) {
@@ -357,6 +362,10 @@
     setTimeout(() => b.classList.remove('flash'), 1200);
   }
   const pathText = p => (p && p.length ? `§ ${p.join(' › ')}` : '§ (top)');
+  function anchorLabel(a) {
+    if (a.diff) return `Diff · ${a.diff.file}, ${diffLines(a.diff)}`;
+    return `${a.fileLabel ? `${a.fileLabel} · ` : ''}${pathText(a.path)}`;
+  }
 
   function el(tag, props = {}, kids = []) {
     const e = document.createElement(tag);
@@ -481,7 +490,7 @@
       const imgs = S.images.filter(im => im.commentId === c.id).map(im => imagePreview(im, () => {
         S.images = S.images.filter(x => x !== im); drawComments(); save();
       }));
-      const card = el('li', {}, [el('strong', { textContent: `Comment ${i + 1}` }), q, el('div', { className: 'path', textContent: `${c.fileLabel ? `${c.fileLabel} · ` : ''}${pathText(c.path)}` }), emojiField(ta),
+      const card = el('li', {}, [el('strong', { textContent: `Comment ${i + 1}` }), q, el('div', { className: 'path', textContent: anchorLabel(c) }), emojiField(ta),
         ...(imgs.length ? [el('div', { className: 'attachments' }, imgs)] : []), el('div', { className: 'row' }, [del])]);
       card.dataset.commentId = c.id;
       return card;
@@ -489,6 +498,7 @@
     $('ccount').textContent = S.comments.length ? `(${S.comments.length})` : '';
     updateLayout();
     if (S.editing) { projectEditor(); updateEditReview(); }
+    if (C.data && C.tab === 'changes') drawChanges();
   }
 
   function imagePreview(im, remove) {
@@ -515,8 +525,8 @@
   function submission(action) {
     return {
       action,
-      comments: S.comments.map(c => ({ path: c.path, quote: c.quote, text: c.text, file: c.file })),
-      images: S.images.map(im => ({ name: im.name, path: im.path, quote: im.quote, caption: im.caption, sourceFile: im.sourceFile })),
+      comments: S.comments.map(c => ({ path: c.path, quote: c.quote, text: c.text, file: c.file, diff: c.diff })),
+      images: S.images.map(im => ({ name: im.name, path: im.path, quote: im.quote, caption: im.caption, sourceFile: im.sourceFile, diff: im.diff })),
       overall: S.overall,
       edited: S.edited,
     };
@@ -583,7 +593,7 @@
     S.draftCommentId = `c-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     $('newc').hidden = false;
     $('newc-quote').textContent = S.sel.quote;
-    $('newc-path').textContent = pathText(S.sel.path);
+    $('newc-path').textContent = anchorLabel(S.sel);
     $('newc-text').value = '';
     updateLayout();
     markSelection();
@@ -619,6 +629,7 @@
         name: j.name, path: targetId === 'comment' && S.sel ? S.sel.path : [],
         quote: targetId === 'comment' && S.sel ? S.sel.quote : '',
         sourceFile: targetId === 'comment' && S.sel ? S.sel.file : undefined,
+        diff: targetId === 'comment' && S.sel ? S.sel.diff : undefined,
         caption: '', commentId, url: URL.createObjectURL(file),
       });
       drawComposerImages(); drawComments(); drawOverallImages(); save(); status('');
@@ -648,7 +659,7 @@
     } else {
       $('doc').hidden = false; $('editwrap').hidden = true; $('btn-edit').textContent = S.edited != null ? 'Edit text (edited)' : 'Edit text';
       drawDoc();
-      const missing = S.comments.filter(c => !c.file && !commentRange(c));
+      const missing = S.comments.filter(c => !c.file && !c.diff && !commentRange(c));
       status(missing.length ? `${missing.length} comment selection(s) changed or removed. The comments are kept in the sidebar.` : '', !!missing.length);
     }
   }
@@ -698,7 +709,7 @@
     };
     const sentinel = `THINKLINK${crypto.randomUUID().replace(/-/g, '')}`;
     S.comments.forEach((c, i) => {
-      if (c.file) return;
+      if (c.file || c.diff) return;
       const range = commentRange(c);
       if (!range) return;
       const prefix = document.createRange();
@@ -734,7 +745,7 @@
     preview.innerHTML = render(edited);
     const normalized = preview.textContent.replace(/\s+/g, ' ');
     $('edit-annotations').replaceChildren(...S.comments.map((c, i) => {
-      if (c.file) return null;
+      if (c.file || c.diff) return null;
       const found = normalized.includes(c.quote.replace(/\s+/g, ' '));
       if (found) return null;
       return el('li', { className: 'anchor-missing' }, [
@@ -838,7 +849,9 @@
     $('final-text').textContent = sentByMe && result.status === 'approved' ? '' : (result.text || '');
     $('final-text').hidden = !$('final-text').textContent;
     $('banner').hidden = true; $('newc').hidden = true; markSelection(); status('');
-    $('editwrap').hidden = true; $('doc').hidden = false;
+    S.editing = false;
+    $('editwrap').hidden = true; $('doc').hidden = C.tab !== 'doc';
+    if (C.data) drawChanges();
     updateLayout();
     document.querySelectorAll('aside textarea, aside button, #overall, #overall-images button').forEach(e => { e.disabled = true; });
     document.querySelectorAll('.emoji-picker').forEach(e => { e.open = false; e.hidden = true; });
@@ -861,6 +874,438 @@
       document.querySelectorAll('header button').forEach(b => { b.disabled = false; });
       refresh();
     } finally { sending = false; }
+  }
+
+  // ---------- changes tab ----------
+  const GROUP_INFO = {
+    feature: ['This feature', 'Files the agent edited, and files that changed during this agent session.'],
+    other: ['Other changes', 'Changes from before this session or from other work.'],
+    generated: ['Generated or build output', 'Build folders, lock files and hashed, minified or compiled files.'],
+    temp: ['Temporary or script files', 'Logs, backups, and new scratch or probe files.'],
+  };
+  const STATUS_TEXT = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed', U: 'Conflict', '?': 'New, not tracked by Git' };
+  const changesPref = (name, fallback) => { try { const v = localStorage.getItem(`thinklink:changes:${name}`); return v == null ? fallback : v; } catch { return fallback; } };
+  const setChangesPref = (name, value) => { try { localStorage.setItem(`thinklink:changes:${name}`, String(value)); } catch { /* ignore */ } };
+  const C = { tab: 'doc', data: null, gen: 0, loading: null, uncommitted: changesPref('uncommitted', '1') === '1',
+    layout: changesPref('layout', 'inline') === 'split' ? 'split' : 'inline', open: new Set(), openGroups: new Set(['feature']), patches: new Map(),
+    allow: new Set() };
+  // Large diffs load and render only when the user asks, so the page stays responsive.
+  const LARGE = Object.freeze({ lines: 1000, bytes: 256 * 1024, renderLines: 5000, step: 10 });
+  const fmtBytes = n => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+  function largeReason(f) {
+    const lines = (f.added || 0) + (f.deleted || 0);
+    if (lines > LARGE.lines) return `${lines.toLocaleString()} changed lines`;
+    if (f.size > LARGE.bytes) return `a new ${fmtBytes(f.size)} file`;
+    return '';
+  }
+
+  function showTab(name) {
+    C.tab = name;
+    $('tab-doc').setAttribute('aria-selected', String(name === 'doc'));
+    $('tab-changes').setAttribute('aria-selected', String(name === 'changes'));
+    $('doc').hidden = name !== 'doc' || S.editing;
+    $('editwrap').hidden = name !== 'doc' || !S.editing;
+    $('changes').hidden = name !== 'changes';
+    if (name === 'changes' && !C.data && !C.loading) loadChanges();
+  }
+  function resetChanges() {
+    C.gen++; C.data = null; C.loading = null; C.patches.clear(); C.open.clear(); C.allow.clear();
+    $('changes-groups').replaceChildren(); $('changes-status').textContent = ''; $('changes-base').textContent = '';
+  }
+  function loadChanges() {
+    const gen = ++C.gen, reviewId = selectedId;
+    $('changes-status').textContent = 'Reading changes…';
+    $('changes-fetch').disabled = true; $('changes-refresh').disabled = true;
+    C.loading = (async () => {
+      try {
+        const data = await apiJson(`/api/changes?uncommitted=${C.uncommitted ? 1 : 0}`);
+        if (gen !== C.gen || reviewId !== selectedId) return;
+        C.data = data; C.patches.clear();
+        drawChanges();
+      } catch (e) {
+        if (gen === C.gen) $('changes-status').textContent = `Could not read the changes: ${e.message}`;
+      } finally {
+        if (gen === C.gen) {
+          C.loading = null;
+          $('changes-refresh').disabled = false;
+          $('changes-fetch').disabled = !(C.data && C.data.canFetch);
+        }
+      }
+    })();
+    return C.loading;
+  }
+  function drawChanges() {
+    const d = C.data;
+    $('changes-uncommitted').checked = C.uncommitted;
+    $('layout-inline').setAttribute('aria-pressed', String(C.layout === 'inline'));
+    $('layout-split').setAttribute('aria-pressed', String(C.layout === 'split'));
+    if (!d || !d.available) {
+      $('changes-base').textContent = '';
+      $('changes-status').textContent = d ? d.reason : '';
+      $('changes-groups').replaceChildren();
+      return;
+    }
+    $('changes-base').textContent = `${d.branch || 'HEAD'} vs ${d.base} · merge base ${d.mergeBase.slice(0, 7)}`;
+    $('changes-base').title = d.root;
+    const notes = [
+      C.uncommitted ? 'Showing commits and uncommitted changes.' : 'Showing commits only, as a pull request would.',
+      d.behind ? `${d.base} has ${d.behind} commit(s) that this branch does not have.` : '',
+      `Last fetch: ${d.lastFetched ? new Date(d.lastFetched).toLocaleString() : 'never'}.`,
+      !d.session.tracked ? 'This session was not tracked, so no files are linked to it.'
+        : !d.session.snapshot ? 'Only files the agent edited are linked to this session.' : '',
+      d.truncated ? `Showing the first ${d.files.length} of ${d.total} files.` : '',
+    ].filter(Boolean).join(' ');
+    $('changes-status').textContent = d.files.length ? notes : `No changes. ${notes}`;
+    $('changes-groups').replaceChildren(...Object.keys(GROUP_INFO).map(g => {
+      const files = d.files.filter(f => f.group === g);
+      if (!files.length) return null;
+      const [title, help] = GROUP_INFO[g];
+      const box = el('details', { className: `change-group group-${g}`, open: C.openGroups.has(g) }, [
+        el('summary', {}, [el('span', { textContent: `${title} ` }), el('span', { className: 'count', textContent: `(${files.length})` })]),
+        el('p', { className: 'help', textContent: help }),
+        ...files.map(fileEntry),
+      ]);
+      box.dataset.group = g;
+      box.addEventListener('toggle', () => { if (box.open) C.openGroups.add(g); else C.openGroups.delete(g); });
+      return box;
+    }).filter(Boolean));
+  }
+  function fileEntry(f) {
+    const status = f.status === '?' ? 'U' : f.status;
+    const tags = [f.reason, f.agent && f.reason !== 'edited by the agent' ? 'edited by the agent' : ''].filter(Boolean);
+    const badge = el('span', { className: `change-status s-${status.toLowerCase()}`, textContent: status, title: STATUS_TEXT[f.status] || f.status });
+    const summary = el('summary', { className: 'change-file-summary' }, [
+      badge,
+      el('span', { className: 'change-path', textContent: f.oldPath ? `${f.oldPath} → ${f.path}` : f.path }),
+      el('span', { className: 'change-counts' }, f.added == null ? [] : [
+        el('span', { className: 'diff-added', textContent: `+${f.added}` }), ' ', el('span', { className: 'diff-removed', textContent: `−${f.deleted}` }),
+      ]),
+      ...tags.map(t => el('span', { className: 'change-tag', textContent: t })),
+      ...(/^[MRCT]$/.test(f.status) ? [popoutButton(f)] : []),
+    ]);
+    const body = el('div', { className: 'change-body' });
+    const box = el('details', { className: 'change-file' }, [summary, body]);
+    box.dataset.path = f.path;
+    box.open = C.open.has(f.path);
+    box.addEventListener('toggle', () => {
+      if (box.open) { C.open.add(f.path); showFile(f, body); } else C.open.delete(f.path);
+    });
+    if (box.open) showFile(f, body);
+    return box;
+  }
+  function showFile(f, body) {
+    if (!body.loading) body.loading = renderFile(f, body);
+    return body.loading;
+  }
+  function reloadFile(f, body) { body.loading = null; return showFile(f, body); }
+  function allowButton(f, body, label) {
+    const button = el('button', { type: 'button', textContent: label });
+    button.addEventListener('click', () => { C.allow.add(f.path); reloadFile(f, body); });
+    return button;
+  }
+  function popoutButton(f) {
+    const button = el('button', { type: 'button', className: 'icon-button popout', textContent: '⤢', title: 'View the whole file in a pop-up' });
+    button.setAttribute('aria-label', `View the whole file ${f.path}`);
+    button.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openWholeFile(f); });
+    return button;
+  }
+  async function renderFile(f, body) {
+    const large = largeReason(f);
+    if (large && !C.allow.has(f.path)) {
+      body.loading = null;
+      body.replaceChildren(el('p', { className: 'help', textContent: `This diff is large (${large}). It is not loaded automatically, to keep the page responsive.` }),
+        allowButton(f, body, 'Load diff'));
+      return;
+    }
+    const key = `${C.uncommitted ? 1 : 0}:${f.path}`;
+    let result = C.patches.get(key);
+    if (!result) {
+      const reviewId = selectedId, gen = C.gen;
+      body.replaceChildren(el('p', { className: 'help', textContent: 'Loading the diff…' }));
+      try {
+        result = await apiJson(`/api/changes/file?uncommitted=${C.uncommitted ? 1 : 0}&path=${encodeURIComponent(f.path)}`);
+      } catch (e) {
+        if (reviewId !== selectedId || gen !== C.gen) return;
+        body.loading = null;
+        const retry = el('button', { type: 'button', textContent: 'Retry' });
+        retry.addEventListener('click', () => showFile(f, body));
+        body.replaceChildren(el('p', { className: 'file-error', textContent: `Could not load the diff: ${e.message}` }), retry);
+        return;
+      }
+      if (reviewId !== selectedId || gen !== C.gen) return;
+      if (result.patch) result.model = diffModel(parsePatch(result.patch), result.wholeFile ? null : result.newLines);
+      C.patches.set(key, result);
+    }
+    drawFileBody(f, body, result);
+  }
+  function drawFileBody(f, body, result) {
+    const kids = [];
+    if (result.note) kids.push(el('p', { className: 'help', textContent: result.note }));
+    if (result.model) {
+      const lines = result.model.hunks.reduce((n, h) => n + h.lines.length, 0);
+      if (lines > LARGE.renderLines && !C.allow.has(f.path)) {
+        kids.push(el('p', { className: 'help', textContent: `This view has ${lines.toLocaleString()} lines. It is not shown automatically, to keep the page responsive.` }),
+          allowButton(f, body, `Show ${lines.toLocaleString()} lines`));
+        body.loading = null;
+      } else kids.push(diffTable(f.path, result.model, { file: f, body, result }));
+    }
+    if (!kids.length) kids.push(el('p', { className: 'help', textContent: 'No line changes. For example, only the file mode changed.' }));
+    body.replaceChildren(...kids);
+  }
+  function parsePatch(patch) {
+    const hunks = [];
+    let hunk = null, oldNo = 0, newNo = 0;
+    for (const line of patch.split('\n')) {
+      const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (m) {
+        hunk = { header: line, lines: [], oldStart: Number(m[1]), oldCount: m[2] == null ? 1 : Number(m[2]),
+          newStart: Number(m[3]), newCount: m[4] == null ? 1 : Number(m[4]) };
+        hunks.push(hunk); oldNo = hunk.oldStart; newNo = hunk.newStart; continue;
+      }
+      if (!hunk) continue;
+      const text = line.slice(1).replace(/\r$/, '');
+      if (line[0] === '+') hunk.lines.push({ type: 'add', newNo: newNo++, text });
+      else if (line[0] === '-') hunk.lines.push({ type: 'del', oldNo: oldNo++, text });
+      else if (line[0] === ' ') hunk.lines.push({ type: 'ctx', oldNo: oldNo++, newNo: newNo++, text });
+    }
+    return hunks;
+  }
+  /**
+   * Hunks plus the hidden unchanged lines around them. gaps[i] is the hidden range before hunk i;
+   * gaps[hunks.length] is the range after the last hunk. Ranges use new-side line numbers; offset maps to old ones.
+   */
+  function diffModel(hunks, newLines) {
+    const first = (start, count) => (count ? start : start + 1);
+    const gaps = hunks.map(() => null);
+    gaps.push(null);
+    if (newLines == null || !hunks.length) return { hunks, gaps };
+    let nextNew = 1, nextOld = 1;
+    hunks.forEach((h, i) => {
+      const newFirst = first(h.newStart, h.newCount), oldFirst = first(h.oldStart, h.oldCount);
+      if (newFirst > nextNew) gaps[i] = { from: nextNew, to: newFirst - 1, offset: oldFirst - newFirst };
+      nextNew = h.newStart + h.newCount + (h.newCount ? 0 : 1);
+      nextOld = h.oldStart + h.oldCount + (h.oldCount ? 0 : 1);
+    });
+    if (nextNew <= newLines) gaps[hunks.length] = { from: nextNew, to: newLines, offset: nextOld - nextNew };
+    return { hunks, gaps };
+  }
+  function pairLines(lines) {
+    const rows = [];
+    for (let i = 0; i < lines.length;) {
+      if (lines[i].type === 'ctx') { rows.push([lines[i], lines[i]]); i++; continue; }
+      const dels = [], adds = [];
+      while (i < lines.length && lines[i].type === 'del') dels.push(lines[i++]);
+      while (i < lines.length && lines[i].type === 'add') adds.push(lines[i++]);
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push([dels[k] || null, adds[k] || null]);
+    }
+    return rows;
+  }
+  async function expandGap(ctx, index, direction) {
+    const { file: f, body, result } = ctx;
+    const model = result.model, gap = model.gaps[index];
+    if (!gap || gap.busy) return;
+    const size = gap.to - gap.from + 1;
+    const all = direction === 'all' || size <= LARGE.step;
+    const start = all || direction === 'down' ? gap.from : gap.to - LARGE.step + 1;
+    const end = all ? gap.to : direction === 'down' ? gap.from + LARGE.step - 1 : gap.to;
+    gap.busy = true;
+    let got;
+    try {
+      got = await apiJson(`/api/changes/lines?uncommitted=${C.uncommitted ? 1 : 0}&path=${encodeURIComponent(f.path)}&start=${start}&end=${end}`);
+    } catch (e) {
+      gap.busy = false;
+      status(`Could not show more lines: ${e.message}`, true);
+      return;
+    }
+    gap.busy = false;
+    const lines = got.lines.map((text, k) => ({ type: 'ctx', newNo: start + k, oldNo: start + k + gap.offset, text }));
+    if (all || direction === 'down') {
+      const target = model.hunks[index - 1];
+      if (target) target.lines.push(...lines); else model.hunks[index].lines.unshift(...lines);
+      gap.from = start + lines.length;
+      if (lines.length < end - start + 1) gap.to = gap.from - 1;
+    } else {
+      model.hunks[index].lines.unshift(...lines);
+      gap.to = start - 1;
+    }
+    if (gap.from > gap.to) model.gaps[index] = null;
+    drawFileBody(f, body, result);
+  }
+  function gapRow(ctx, index, gap, header, columns) {
+    const cell = el('td', { colSpan: columns });
+    if (gap && ctx) {
+      const size = gap.to - gap.from + 1;
+      const button = (direction, icon, label) => {
+        const b = el('button', { type: 'button', className: 'icon-button expand', textContent: icon, title: label });
+        b.setAttribute('aria-label', `${label} in ${ctx.file.path}`);
+        b.addEventListener('click', () => expandGap(ctx, index, direction));
+        return b;
+      };
+      const isFirst = index === 0, isLast = index === ctx.result.model.hunks.length;
+      const buttons = size <= LARGE.step ? [button('all', '↕', `Show ${size} hidden line${size === 1 ? '' : 's'}`)]
+        : [...(isFirst ? [] : [button('down', '↓', `Show ${LARGE.step} more lines below`)]),
+          ...(isLast ? [] : [button('up', '↑', `Show ${LARGE.step} more lines above`)])];
+      cell.append(el('span', { className: 'expanders' }, buttons));
+    }
+    if (header) cell.append(el('span', { className: 'hunk-header', textContent: header }));
+    return el('tr', { className: 'hunk' }, [cell]);
+  }
+  function diffTable(file, model, ctx) {
+    const refs = new Map(), covered = new Set();
+    if (ctx) S.comments.forEach((c, i) => {
+      if (!c.diff || c.diff.file !== file) return;
+      const key = `${c.diff.side}:${c.diff.line}`;
+      refs.set(key, [...(refs.get(key) || []), i + 1]);
+      for (let n = c.diff.line; n <= (c.diff.endLine || c.diff.line); n++) covered.add(`${c.diff.side}:${n}`);
+    });
+    const num = n => el('td', { className: 'num', textContent: n == null ? '' : String(n) });
+    const code = (side, line, l, commentable) => {
+      if (!l) return el('td', { className: 'code empty' });
+      const td = el('td', { className: `code ${l.type}` });
+      if (commentable && ctx) {
+        td.dataset.anchor = `${side}:${line}`;
+        const button = el('button', { type: 'button', className: 'line-comment', textContent: '+', title: 'Comment on this line', disabled: S.done });
+        button.setAttribute('aria-label', `Comment on ${file}, line ${line}`);
+        button.addEventListener('click', () => startDiffComment(file, side, line, l.text));
+        td.append(button);
+        const numbers = refs.get(td.dataset.anchor);
+        if (numbers) td.append(el('span', { className: 'line-ref', textContent: numbers.join(', ') }));
+        if (covered.has(td.dataset.anchor)) td.classList.add('commented');
+      }
+      td.append(el('span', { className: 'code-text', textContent: l.text }));
+      return td;
+    };
+    const split = C.layout === 'split', columns = split ? 4 : 3;
+    const tbody = el('tbody');
+    model.hunks.forEach((h, i) => {
+      const gap = model.gaps[i];
+      if (gap || i === 0) tbody.append(gapRow(ctx, i, gap, h.header, columns));
+      if (!split) {
+        for (const l of h.lines) {
+          const side = l.type === 'del' ? 'old' : 'new';
+          tbody.append(el('tr', { className: l.type }, [num(l.oldNo), num(l.newNo), code(side, side === 'old' ? l.oldNo : l.newNo, l, true)]));
+        }
+        return;
+      }
+      for (const [left, right] of pairLines(h.lines)) {
+        tbody.append(el('tr', {}, [
+          num(left && left.oldNo), code('old', left && left.oldNo, left, !!left && left.type === 'del'),
+          num(right && right.newNo), code('new', right && right.newNo, right, !!right),
+        ]));
+      }
+    });
+    const tail = model.gaps[model.hunks.length];
+    if (tail) tbody.append(gapRow(ctx, model.hunks.length, tail, '', columns));
+    const table = el('table', { className: `diff ${split ? 'diff-split' : 'diff-inline'}` }, [
+      ...(split ? [el('colgroup', {}, [el('col', { className: 'num-col' }), el('col'), el('col', { className: 'num-col' }), el('col')])] : []), tbody]);
+    table.setAttribute('aria-label', `Diff of ${file}`);
+    if (ctx) table.dataset.file = file;
+    return el('div', { className: 'diff-scroll' }, [table]);
+  }
+  // The whole-file view lives in a pop-up and is discarded when it closes, so the main page stays small.
+  async function openWholeFile(f, confirmed = false) {
+    const dialog = $('wholefile'), body = $('wholefile-body');
+    $('wholefile-title').textContent = f.oldPath ? `${f.oldPath} → ${f.path}` : f.path;
+    body.replaceChildren(el('p', { className: 'help', textContent: 'Loading the whole file…' }));
+    if (!dialog.open) dialog.showModal();
+    const token = (dialog.token = {}), reviewId = selectedId;
+    let result;
+    try {
+      result = await apiJson(`/api/changes/file?uncommitted=${C.uncommitted ? 1 : 0}&context=full&path=${encodeURIComponent(f.path)}`);
+    } catch (e) {
+      if (dialog.token === token) body.replaceChildren(el('p', { className: 'file-error', textContent: `Could not load the file: ${e.message}` }));
+      return;
+    }
+    if (dialog.token !== token || !dialog.open || reviewId !== selectedId) return;
+    const kids = [el('p', { className: 'help', textContent: 'Read-only. Close this view to comment on lines in the diff.' })];
+    if (result.note) kids.push(el('p', { className: 'help', textContent: result.note }));
+    if (result.patch) {
+      const model = diffModel(parsePatch(result.patch), null);
+      const lines = model.hunks.reduce((n, h) => n + h.lines.length, 0);
+      if (lines > LARGE.renderLines && !confirmed) {
+        const show = el('button', { type: 'button', textContent: `Show ${lines.toLocaleString()} lines` });
+        show.addEventListener('click', () => openWholeFile(f, true));
+        kids.push(el('p', { className: 'help', textContent: `This file has ${lines.toLocaleString()} lines. It is not shown automatically, to keep the page responsive.` }), show);
+      } else kids.push(diffTable(f.path, model, null));
+    }
+    body.replaceChildren(...kids);
+  }
+  function startDiffComment(file, side, line, text, endLine) {
+    if (S.done || !C.data) return;
+    if (S.pendingImages) { status('Wait for the screenshot to finish uploading before starting another comment.', true); return; }
+    const diff = { file, side, line, ...(endLine > line ? { endLine } : {}), base: C.data.base, uncommitted: C.uncommitted };
+    const quote = text.trim().slice(0, 1000) || '(empty line)';
+    if (!$('newc').hidden) {
+      if (S.sel && S.sel.diff && JSON.stringify(S.sel.diff) === JSON.stringify(diff) && S.sel.quote === quote) { $('newc-text').focus(); return; }
+      addComment();
+    }
+    S.sel = { path: [], quote, diff };
+    openNewComment();
+  }
+  // Selecting text in a diff starts a comment on that text, like selecting text in the document.
+  function onDiffSelect() {
+    if (S.done || !C.data) return;
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+    const range = sel.getRangeAt(0);
+    const cellOf = n => { const e = n && (n.nodeType === 1 ? n : n.parentElement); return e && e.closest('td.code'); };
+    const startCell = cellOf(range.startContainer);
+    const table = startCell && startCell.closest('table.diff');
+    if (!table || !table.dataset.file || !table.closest('#changes-groups')) return;
+    // In side by side, keep to the column where the selection starts.
+    const column = startCell.cellIndex;
+    const cells = [...table.querySelectorAll('td.code')].filter(td => (!table.classList.contains('diff-split') || td.cellIndex === column)
+      && td.querySelector('.code-text') && range.intersectsNode(td.querySelector('.code-text')));
+    const parts = cells.map(td => {
+      const span = td.querySelector('.code-text'), r = document.createRange();
+      r.selectNodeContents(span);
+      if (span.contains(range.startContainer)) r.setStart(range.startContainer, range.startOffset);
+      if (span.contains(range.endContainer)) r.setEnd(range.endContainer, range.endOffset);
+      return { td, text: r.toString() };
+    });
+    while (parts.length && !parts[0].text) parts.shift();
+    while (parts.length && !parts[parts.length - 1].text) parts.pop();
+    const anchored = parts.filter(p => p.td.dataset.anchor).map(p => p.td.dataset.anchor.split(':'));
+    if (!anchored.length) return;
+    const [side, first] = anchored[0];
+    const sameSide = anchored.filter(a => a[0] === side).map(a => Number(a[1]));
+    startDiffComment(table.dataset.file, side, Number(first), parts.map(p => p.text).join('\n'), Math.max(...sameSide));
+  }
+  async function flashDiff(comment) {
+    const d = comment.diff;
+    if (C.tab !== 'changes') showTab('changes');
+    if (C.uncommitted !== !!d.uncommitted) {
+      C.uncommitted = !!d.uncommitted;
+      setChangesPref('uncommitted', C.uncommitted ? 1 : 0);
+      loadChanges();
+    }
+    if (C.loading) await C.loading;
+    const f = C.data && C.data.available && C.data.files.find(x => x.path === d.file);
+    if (!f) { status(`${d.file} is no longer in the list of changes.`, true); return; }
+    C.openGroups.add(f.group); C.open.add(f.path); C.allow.add(f.path);
+    const group = [...document.querySelectorAll('.change-group')].find(g => g.dataset.group === f.group);
+    const box = group && [...group.querySelectorAll('.change-file')].find(b => b.dataset.path === f.path);
+    if (!box) return;
+    group.open = true; box.open = true;
+    await showFile(f, box.querySelector('.change-body'));
+    const cell = box.querySelector(`[data-anchor="${d.side}:${d.line}"]`);
+    if (!cell) { status(`Line ${d.line} of ${d.file} is not in the current diff.`, true); return; }
+    cell.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    cell.parentElement.classList.add('flash');
+    setTimeout(() => cell.parentElement.classList.remove('flash'), 1200);
+  }
+  async function fetchBase() {
+    const reviewId = selectedId;
+    $('changes-fetch').disabled = true;
+    $('changes-status').textContent = `Fetching ${C.data ? C.data.base : 'the base branch'}…`;
+    try {
+      const r = await apiJson('/api/changes/fetch', { method: 'POST' });
+      if (reviewId !== selectedId) return;
+      await loadChanges();
+      $('changes-status').textContent = `${r.before === r.after ? `${r.base} is already up to date.` : `${r.base} moved from ${r.before.slice(0, 7)} to ${String(r.after).slice(0, 7)}.`} ${$('changes-status').textContent}`;
+    } catch (e) {
+      if (reviewId === selectedId) { $('changes-status').textContent = `Could not fetch: ${e.message}`; $('changes-fetch').disabled = !(C.data && C.data.canFetch); }
+    }
   }
 
   // ---------- heartbeat ----------
@@ -955,6 +1400,8 @@
 
     $('doc').addEventListener('mouseup', e => { if (!e.target.closest('.comment-ref')) setTimeout(onSelect, 0); });
     $('doc').addEventListener('keyup', e => { if (e.key === 'Shift') onSelect(); });
+    $('changes-groups').addEventListener('mouseup', e => { if (!e.target.closest('button')) setTimeout(onDiffSelect, 0); });
+    $('changes-groups').addEventListener('keyup', e => { if (e.key === 'Shift') onDiffSelect(); });
     $('doc').addEventListener('click', e => {
       const link = e.target.closest('a[data-anchor-link]');
       if (link && !e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
@@ -1021,9 +1468,26 @@
       }
     }));
     $('btn-undo-edits').addEventListener('click', () => { S.edited = null; drawDoc(); projectEditor(); updateEditReview(); save(); });
-    $('btn-edit').addEventListener('click', toggleEdit);
+    $('btn-edit').addEventListener('click', () => { if (C.tab !== 'doc') showTab('doc'); toggleEdit(); });
     $('btn-done').addEventListener('click', () => send('done'));
     $('btn-changes').addEventListener('click', () => send('changes'));
+    $('tab-doc').addEventListener('click', () => showTab('doc'));
+    $('tab-changes').addEventListener('click', () => showTab('changes'));
+    $('changes-refresh').addEventListener('click', () => loadChanges());
+    $('wholefile-close').addEventListener('click', () => $('wholefile').close());
+    $('wholefile').addEventListener('close', () => { $('wholefile').token = null; $('wholefile-body').replaceChildren(); });
+    $('changes-fetch').addEventListener('click', fetchBase);
+    $('changes-uncommitted').addEventListener('change', () => {
+      C.uncommitted = $('changes-uncommitted').checked;
+      setChangesPref('uncommitted', C.uncommitted ? 1 : 0);
+      loadChanges();
+    });
+    [['layout-inline', 'inline'], ['layout-split', 'split']].forEach(([id, layout]) => $(id).addEventListener('click', () => {
+      if (C.layout === layout) return;
+      C.layout = layout;
+      setChangesPref('layout', layout);
+      drawChanges();
+    }));
     document.addEventListener('paste', e => {
       const files = imageFiles(e.clipboardData);
       if (!files.length) return;

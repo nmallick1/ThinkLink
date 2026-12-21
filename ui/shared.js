@@ -386,7 +386,13 @@
     return { text, markers };
   }
 
-  const api = { esc, inline, render, highlightSource, syncHighlight, fileReferences, localFile, isApproval, decide, DEFAULT_PHRASES, sourceProjection, sourceWithoutMarkers, editProjection };
+  /** "line 5", "lines 5–8", with "(removed)" for lines that exist only in the base version. */
+  function diffLines(d) {
+    const range = d.endLine > d.line ? `lines ${d.line}–${d.endLine}` : `line ${d.line}`;
+    return `${range}${d.side === 'old' ? ` (removed line${d.endLine > d.line ? 's' : ''})` : ''}`;
+  }
+
+  const api = { esc, inline, render, highlightSource, syncHighlight, fileReferences, localFile, isApproval, decide, DEFAULT_PHRASES, sourceProjection, sourceWithoutMarkers, editProjection, diffLines };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ThinkLinkShared = api;
 })(typeof self !== 'undefined' ? self : this);

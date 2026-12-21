@@ -29,6 +29,7 @@ node bin\thinklink.js install
 - **Resume a diagram:** Run `/thinklink explain` in the same agent session. Your drawings, comments and replies are retained.
 - **Referenced files:** Open local Markdown files inline and view local images in the review. Unavailable paths remain plain text.
 - **Sessions:** Use the sidebar to switch between reviews and find earlier sessions. Drafts stay separate.
+- **Review the branch:** Open the **Review diff** tab to see the diff against `origin/main`, as a PR would show it. Files are grouped so the ones this agent session changed come first, apart from build output and temporary files. ThinkLink never creates the PR; **Fetch** updates the base only when you click it.
 - **Turn plan reviews on or off:** Use `/thinklink on`, `/thinklink off`, or `/thinklink status`.
 
 ## ThinkLink, explained by ThinkLink
@@ -59,7 +60,7 @@ I used ThinkLink to refine an earlier agent-generated README. Quick feedback in 
 
 ## Privacy
 
-**Your reviews and diagrams stay local.** ThinkLink has no telemetry. Both browser pages, including the bundled Excalidraw editor, can connect only to the local dashboard.
+**Your reviews and diagrams stay local.** ThinkLink has no telemetry. Both browser pages, including the bundled Excalidraw editor, can connect only to the local dashboard. The only other network use is `git fetch`, and only when you click **Fetch** in the Review diff tab.
 
 Your AI agent and any external links you choose to open have their own network behavior. Review links grant local dashboard access, so keep them private.
 

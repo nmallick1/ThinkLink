@@ -38,9 +38,30 @@
   <pre id="previous-feedback-text"></pre>
   <div id="previous-feedback-images" class="previous-feedback-images"></div>
 </details>
+<div id="tabs" class="tabs" role="tablist" aria-label="Review views">
+  <button id="tab-doc" type="button" role="tab" aria-selected="true" aria-controls="doc">Document</button>
+  <button id="tab-changes" type="button" role="tab" aria-selected="false" aria-controls="changes" title="Review this branch's diff against the base branch">Review diff</button>
+</div>
 <main id="main">
   <section class="docwrap">
     <article id="doc" class="doc" tabindex="-1"></article>
+    <section id="changes" class="changes" role="tabpanel" aria-labelledby="tab-changes" hidden>
+      <div class="changes-bar">
+        <span id="changes-base" class="changes-base"></span>
+        <button id="changes-fetch" type="button" title="Download the latest base branch from the remote. Nothing else changes.">Fetch</button>
+        <button id="changes-refresh" type="button" title="Read the changes again">Refresh</button>
+        <label class="changes-option" title="Off: only commits, as a pull request would show them. On: also staged, unstaged and new files."><input id="changes-uncommitted" type="checkbox" checked> Include uncommitted changes</label>
+        <span class="segmented" role="group" aria-label="Diff layout">
+          <button id="layout-inline" type="button" aria-pressed="true">Inline</button><button id="layout-split" type="button" aria-pressed="false">Side by side</button>
+        </span>
+      </div>
+      <p id="changes-status" class="help" role="status"></p>
+      <div id="changes-groups"></div>
+    </section>
+    <dialog id="wholefile" class="wholefile" aria-labelledby="wholefile-title">
+      <div class="wholefile-bar"><h2 id="wholefile-title"></h2><button id="wholefile-close" type="button">Close</button></div>
+      <div id="wholefile-body"></div>
+    </dialog>
     <div id="editwrap" hidden>
       <ul id="edit-annotations" aria-label="Comment selection warnings"></ul>
       <textarea id="editor" spellcheck="true" aria-label="Edit the text" title="Commented text appears as *text*[1]. Generated markers are not sent to the agent."></textarea>

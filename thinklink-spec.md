@@ -7,7 +7,7 @@ current command names and installation.
 Show agent output (a plan, or any answer) in a local browser page. The user annotates, edits and pastes screenshots there. One click sends the decision back to the agent. The tool uses only code and hooks: no AI, no MCP and no npm dependencies.
 
 ## 2. Non-goals
-- No code-diff or PR review. Copilot CLI `/diff` and the VS Code Agents window already do this.
+- No PR creation and no code-review workflow of its own. The Review diff tab (F20) only helps the user review a branch's diff before a PR; it never creates a PR, commits, pushes or changes files.
 - No sharing, no cloud, no telemetry and no update checks.
 - No reading of session logs or transcripts. The last message comes from the agent itself, or from the reply text that the app sends to its stop hook.
 
@@ -33,6 +33,7 @@ Show agent output (a plan, or any answer) in a local browser page. The user anno
 | F17 | Emoji in comments | A compact, closed-by-default picker inserts common emoji at the cursor or replaces selected text in new comments, saved comments and the overall comment. System emoji input remains available. Emoji survive drafts and feedback, and existing approval rules remain unchanged. |
 | F18 | Document anchors | Markdown fragment links navigate to generated heading anchors or safe explicit anchors in the same document. Embedded Markdown uses its own anchor scope. Links retain dashboard access and review context across reloads, browser history and new tabs; missing targets report an error. |
 | F19 | Markdown comments | New, saved and overall comment boxes highlight Markdown syntax in place as the user types, like a code editor: markers stay visible but dimmed, and headings, bold, italic, code, links, strike-through and quotes are styled. A highlighted copy of the text sits behind a transparent textarea, so typing, the caret, emoji insertion and screenshot paste are unchanged. Styles never change glyph widths, so the text and caret stay aligned. There is no separate preview. The agent receives the Markdown source. |
+| F20 | Review diff tab | A **Review diff** tab beside Document shows the review folder's Git changes against the base branch: `origin/main`, then `origin/master`, `origin/HEAD`, `main` or `master`, as last fetched. **Include uncommitted changes** is on by default: it compares the merge base with the working tree and adds untracked files. Clearing it shows commits only, from the merge base to `HEAD`, as a PR would. Files are grouped, in this order of precedence: **Generated or build output** (build folders, lock files, hashed, minified or compiled files, `linguist-generated`), **Temporary or script files** (logs and backups; new scratch, probe or `tmp` files), **This feature** (paths the agent's edit tools named, plus files that changed after the session's first hook call, from a `git status` snapshot taken then), and **Other changes**. Each file shows its status, line counts and reason, and loads its diff on demand. Each change shows 3 unchanged lines around it. Arrow buttons in the rows above, between and below the changes show 10 more hidden lines up or down, or all of a gap of 10 lines or fewer; the lines come from the current version of the file, at most 1,000 per request. A pop-out button on each modified file opens the whole-file diff in a read-only dialog; the dialog content is discarded when it closes, so the main view stays small. Diffs with more than 1,000 changed lines, or new files over 256 KB, load only after **Load diff**; a view of more than 5,000 lines renders only after the user confirms. Opening a diff comment's line loads its file. The diff shows **Inline** or **Side by side**; the choice and the uncommitted setting persist. **Fetch** runs `git fetch` for the base branch only when clicked and refreshes the view. A **+** button on a diff line starts a comment; diff comments join the normal comments, screenshots and decision, and the feedback names the file, line, side and comparison. Limits: 20,000 files, 2 MB per diff and 1 MB per untracked file; binary files and symbolic links are not shown. Git runs without a shell, with fixed arguments, `core.fsmonitor` off and terminal prompts off; only paths in the current list can be diffed. Files created by shell commands are linked to the session only through the snapshot, and a session with no hook data has no feature group. |
 
 ## 4. Architecture
 ```
@@ -99,7 +100,7 @@ The wait message:
 - The dashboard stays available after submission. Switching sessions preserves pending reviews. Closing the last tab defers the wait without a decision; reopen the review later to continue. After two hours without a heartbeat the server defers its pending reviews and exits.
 
 ## 7. Resource limits
-- Reviews reuse a live dashboard server when available. It exits after two hours without a heartbeat.
+- Reviews reuse a live dashboard server when available, but only when its protocol and build match. The build is a hash of the installed server code and dashboard page files, so after an update a new review starts a new dashboard rather than serving old pages or code. It exits after two hours without a heartbeat.
 - The browser sends a heartbeat every 15 s and refreshes the session list every 5 s. `wait` uses HTTP long-poll; pending waits check saved results every 500 ms so feedback submitted through any dashboard reaches the correct caller.
 - The request body is limited to 10 MB. Images are written to disk at once and not held in memory.
 - Target memory use is under 40 MB per review, and idle CPU use is close to 0. Measured on Windows: 20.8 MB private, 59 MB working set (includes shared DLLs), 0 CPU over 20 s idle.
@@ -108,8 +109,8 @@ The wait message:
 ## 8. Security
 - The server binds only to 127.0.0.1, with a token in each URL and Host and Origin checks.
 - All Markdown is escaped, and no raw HTML is rendered.
-- The only network traffic is to localhost. The tool sends no telemetry.
-- Images and reviews are stored under `~/.thinklink/reviews/<id>`, with user-only permissions.
+- The only network traffic is to localhost, except `git fetch` when the user clicks **Fetch** in the Review diff tab. The tool sends no telemetry.
+- Images and reviews are stored under `~/.thinklink/reviews/<id>`, with user-only permissions. Session change tracking (touched paths and the first `git status` snapshot) is stored under `~/.thinklink/changes/` and expires with the review retention setting.
 
 ## 9. Tests
 - Unit tests: the decision rules (F10), the feedback format (F11) and the Markdown escaping.

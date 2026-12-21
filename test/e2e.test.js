@@ -357,27 +357,31 @@ test('idle dashboard preserves pending review and can be reopened', async () => 
   assert.equal((await review.waitForResult(id, 1)).status, 'approved');
 });
 
-test('new reviews do not attach to an older dashboard protocol', async () => {
-  const legacy = http.createServer((req, res) => {
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ok: true, dashboard: 1 }));
-  });
-  await new Promise(resolve => legacy.listen(0, '127.0.0.1', resolve));
-  const port = legacy.address().port, id = core.newId('r');
-  core.mkdirp(core.reviewDir(id));
-  fs.writeFileSync(path.join(core.reviewDir(id), 'doc.md'), '# Legacy');
-  core.writeJson(path.join(core.reviewDir(id), 'review.json'), {
-    id, token: 'legacy-token', dashboard: 1, port, url: `http://127.0.0.1:${port}/#t=legacy-token`,
-    session: 'legacy-dashboard', kind: 'doc', createdAt: new Date().toISOString(),
-  });
-  try {
-    const opened = await review.openReview({ content: '# New', session: 'new-dashboard', open: false });
-    assert.notEqual(review.getMeta(opened.id).port, port);
-    assert.equal((await review.request(review.getMeta(opened.id), 'GET', '/api/ping')).json.protocol, core.DASHBOARD_PROTOCOL);
-    await review.reopenReview(id, false);
-    assert.notEqual(review.getMeta(id).port, port);
-    assert.equal((await review.request(review.getMeta(id), 'GET', '/api/ping')).json.protocol, core.DASHBOARD_PROTOCOL);
-  } finally { await new Promise(resolve => legacy.close(resolve)); }
+test('new reviews do not attach to an older dashboard protocol or build', async () => {
+  for (const ping of [{ ok: true, dashboard: 1 }, { ok: true, dashboard: 1, protocol: core.DASHBOARD_PROTOCOL, build: 'older-build' }]) {
+    const legacy = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(ping));
+    });
+    await new Promise(resolve => legacy.listen(0, '127.0.0.1', resolve));
+    const port = legacy.address().port, id = core.newId('r');
+    core.mkdirp(core.reviewDir(id));
+    fs.writeFileSync(path.join(core.reviewDir(id), 'doc.md'), '# Legacy');
+    core.writeJson(path.join(core.reviewDir(id), 'review.json'), {
+      id, token: 'legacy-token', dashboard: 1, port, url: `http://127.0.0.1:${port}/#t=legacy-token`,
+      session: 'legacy-dashboard', kind: 'doc', createdAt: new Date().toISOString(),
+    });
+    try {
+      const opened = await review.openReview({ content: '# New', session: 'new-dashboard', open: false });
+      assert.notEqual(review.getMeta(opened.id).port, port, `must not reuse ${JSON.stringify(ping)}`);
+      const fresh = (await review.request(review.getMeta(opened.id), 'GET', '/api/ping')).json;
+      assert.equal(fresh.protocol, core.DASHBOARD_PROTOCOL);
+      assert.equal(fresh.build, core.dashboardBuild());
+      await review.reopenReview(id, false);
+      assert.notEqual(review.getMeta(id).port, port);
+      assert.equal((await review.request(review.getMeta(id), 'GET', '/api/ping')).json.build, core.dashboardBuild());
+    } finally { await new Promise(resolve => legacy.close(resolve)); }
+  }
 });
 
 test('server security: token, host, origin, body limit, image type', async () => {
@@ -763,6 +767,92 @@ test('stop-hook reply opens without agent copy only when it is the previous turn
     input => ({ sessionId: 'copilot-last', cwd: HOME, toolName: 'powershell', toolArgs: input }));
   assert.match(copilot.out, /^UNAVAILABLE: The copilot harness does not send the reply text/);
   assert.match(cli(['last', '--request', '11111111-2222-3333-4444-aaaaaaaaaaaa']).out, /^UNAVAILABLE/, 'no session hook');
+});
+
+test('changes tab: PR and working-tree diffs, session grouping, refused paths, fetch and diff-line feedback', async () => {
+  const changes = require('../lib/changes');
+  assert.equal(changes.generatedReason('ui/explain/assets/index-2TqJzuOh.js'), 'hashed build file');
+  assert.equal(changes.generatedReason('src/my-reducers.js'), '');
+  assert.equal(changes.tempReason('debug.js', false), '', 'an existing source file is not a temporary file');
+  assert.equal(changes.tempReason('debug.js', true), 'scratch or script file');
+  assert.deepEqual(changes.editedPaths({ toolName: 'apply_patch', toolArgs: '*** Begin Patch\n*** Update File: a/b.js\n*** End Patch' }), ['a/b.js']);
+  assert.deepEqual(changes.editedPaths({ toolName: 'view', toolArgs: { path: 'x' } }), []);
+
+  const root = fs.mkdtempSync(path.join(HOME, 'changes-'));
+  const g = (cwd, ...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main', ...args], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const write = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+  const origin = path.join(root, 'origin.git'), work = path.join(root, 'work'), other = path.join(root, 'other');
+  g(root, 'init', '--bare', origin);
+  g(root, 'clone', origin, work);
+  write(work, 'src/app.js', 'one\ntwo\n'); write(work, 'pre.txt', 'pre\n');
+  g(work, 'add', '.'); g(work, 'commit', '-m', 'base'); g(work, 'push', 'origin', 'HEAD:main');
+  g(work, 'checkout', '-b', 'feature');
+  write(work, 'old.md', 'before the session\n'); g(work, 'add', 'old.md'); g(work, 'commit', '-m', 'earlier work');
+  write(work, 'pre.txt', 'dirty before the session\n');
+
+  const session = 'changes-session';
+  await hookAsync('copilot', { sessionId: session, cwd: work, toolName: 'view', toolArgs: { path: work } });
+  await hookAsync('copilot', { sessionId: session, cwd: work, toolName: 'edit', toolArgs: { path: path.join(work, 'src', 'app.js') } });
+  write(work, 'src/app.js', 'one\n2\nthree\n'); g(work, 'add', 'src/app.js'); g(work, 'commit', '-m', 'feature');
+  write(work, 'tools/gen.txt', 'made by a script\n');
+  write(work, 'dist/bundle-AbC12345.js', 'built\n');
+  write(work, 'tmp-probe.js', 'probe\n');
+  write(work, 'package-lock.json', '{}\n');
+
+  const opened = await review.openReview({ content: '# Changes', session, harness: 'copilot', cwd: work, open: false });
+  const meta = review.getMeta(opened.id);
+  const groupsOf = data => Object.fromEntries(data.files.map(f => [f.path, f.group]));
+  const pr = (await review.request(meta, 'GET', '/api/changes', { timeoutMs: 30000 })).json;
+  assert.equal(pr.available, true, pr.reason);
+  assert.equal(pr.base, 'origin/main');
+  assert.equal(pr.session.snapshot, true);
+  assert.deepEqual(groupsOf(pr), { 'old.md': 'other', 'src/app.js': 'feature' }, 'PR view shows commits only');
+  assert.equal(pr.files.find(f => f.path === 'src/app.js').agent, true);
+
+  const all = (await review.request(meta, 'GET', '/api/changes?uncommitted=1', { timeoutMs: 30000 })).json;
+  assert.deepEqual(groupsOf(all), {
+    'old.md': 'other', 'src/app.js': 'feature', 'pre.txt': 'other', 'tools/gen.txt': 'feature',
+    'dist/bundle-AbC12345.js': 'generated', 'tmp-probe.js': 'temp', 'package-lock.json': 'generated',
+  });
+  assert.equal(all.files.find(f => f.path === 'tools/gen.txt').reason, 'changed during this session');
+
+  const patch = (await review.request(meta, 'GET', '/api/changes/file?path=src%2Fapp.js', { timeoutMs: 30000 })).json;
+  assert.match(patch.patch, /^-two$/m);
+  assert.match(patch.patch, /^\+2$/m);
+  assert.match(patch.patch, /^ one$/m, 'default context shows nearby unchanged lines');
+  const noContext = (await review.request(meta, 'GET', '/api/changes/file?path=src%2Fapp.js&context=0', { timeoutMs: 30000 })).json;
+  assert.doesNotMatch(noContext.patch, /^ one$/m);
+  assert.match((await review.request(meta, 'GET', '/api/changes/file?path=src%2Fapp.js&context=full', { timeoutMs: 30000 })).json.patch, /^ one$/m);
+  assert.equal(patch.newLines, 3, 'the diff reports the new file length so the page can offer to expand the end');
+  const lines = (await review.request(meta, 'GET', '/api/changes/lines?path=src%2Fapp.js&start=2&end=40', { timeoutMs: 30000 })).json;
+  assert.deepEqual([lines.start, lines.lines, lines.total], [2, ['2', 'three'], 3]);
+  assert.equal((await review.request(meta, 'GET', '/api/changes/lines?uncommitted=1&path=tools%2Fgen.txt&start=1&end=5', { timeoutMs: 30000 })).status, 400, 'untracked files are already whole');
+  for (const bad of ['..%2Foutside.txt', 'nope.txt']) {
+    assert.equal((await review.request(meta, 'GET', `/api/changes/lines?path=${bad}&start=1&end=5`, { timeoutMs: 30000 })).status, 404);
+  }
+  assert.equal(all.files.find(f => f.path === 'tools/gen.txt').size, 'made by a script\n'.length, 'untracked files report their size');
+  const untracked = (await review.request(meta, 'GET', '/api/changes/file?uncommitted=1&path=tools%2Fgen.txt', { timeoutMs: 30000 })).json;
+  assert.match(untracked.patch, /^\+made by a script$/m);
+  for (const bad of ['tools%2Fgen.txt', '..%2Foutside.txt', 'nope.txt']) {
+    assert.equal((await review.request(meta, 'GET', `/api/changes/file?path=${bad}`, { timeoutMs: 30000 })).status, 404, `${bad} must be refused in the PR view`);
+  }
+
+  g(root, 'clone', origin, other);
+  write(other, 'main-only.txt', 'new on main\n'); g(other, 'add', '.'); g(other, 'commit', '-m', 'main moves'); g(other, 'push', 'origin', 'HEAD:main');
+  const fetched = await review.request(meta, 'POST', '/api/changes/fetch', { timeoutMs: 60000 });
+  assert.equal(fetched.status, 200, JSON.stringify(fetched.json));
+  assert.notEqual(fetched.json.before, fetched.json.after);
+  assert.equal((await review.request(meta, 'GET', '/api/changes', { timeoutMs: 30000 })).json.behind, 1);
+
+  const decided = await decide(meta, { action: 'changes', comments: [{ quote: '2', text: 'Use a word.',
+    diff: { file: 'src/app.js', side: 'new', line: 2, base: 'origin/main', uncommitted: false } },
+  { quote: '2\nthr', text: 'Selected text across lines.', diff: { file: 'src/app.js', side: 'new', line: 2, endLine: 3, base: 'origin/main', uncommitted: true } }] });
+  assert.match(decided.json.text, /\[Diff vs origin\/main\] src\/app\.js, line 2 — "2" → Use a word\./);
+  assert.match(decided.json.text, /\[Diff vs origin\/main, with uncommitted changes\] src\/app\.js, lines 2–3 — "2 thr" → Selected text across lines\./);
 });
 
 test('edit preview returns selected-review diff without changing the saved document or decision', async () => {
