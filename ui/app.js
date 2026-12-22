@@ -41,18 +41,24 @@
   const currentText = () => (S.edited != null ? S.edited : S.meta.doc);
 
   // ---------- draft (survives reload) ----------
+  // Only a tab with unsaved changes writes, so an idle tab never replaces newer edits from another tab.
   let saveT = 0;
+  let draftDirty = false;
   function persistDraft() {
-    if (!draftKey || S.done) return;
+    if (!draftKey || S.done || !draftDirty) return;
     try {
+      const editor = $('editor');
       localStorage.setItem(draftKey, JSON.stringify({
         comments: S.comments, images: S.images.map(({ url, ...im }) => im),
         overall: S.overall, edited: S.edited,
         composer: !$('newc').hidden ? { id: S.draftCommentId, anchor: S.sel, text: $('newc-text').value } : null,
+        editing: S.editing ? { start: editor.selectionStart, end: editor.selectionEnd } : null,
       }));
+      draftDirty = false;
     } catch (e) { status(`Could not save your draft: ${e.message}`, true); }
   }
   function save() {
+    draftDirty = true;
     clearTimeout(saveT);
     saveT = setTimeout(persistDraft, 300);
     refresh();
@@ -68,7 +74,8 @@
       }
       d = JSON.parse(raw || 'null');
     } catch (e) { status(`Could not restore your draft: ${e.message}`, true); }
-    if (!d) return;
+    if (!d) return null;
+    S.images.forEach(im => { if (im.url) URL.revokeObjectURL(im.url); });
     S.comments = (d.comments || []).map(c => ({ ...c, id: c.id || `c-${Math.random().toString(36).slice(2)}` }));
     S.overall = d.overall || '';
     S.edited = typeof d.edited === 'string' ? d.edited : null;
@@ -79,10 +86,24 @@
       $('newc-text').value = d.composer.text || '';
       $('newc-quote').textContent = S.sel.quote;
       $('newc-path').textContent = anchorLabel(S.sel);
+    } else {
+      S.sel = null; S.draftCommentId = null;
+      $('newc').hidden = true; $('newc-text').value = '';
     }
     const restoredId = selectedId;
     S.images.forEach(im => api(`/api/image/${encodeURIComponent(im.name)}`).then(r => (r.ok ? r.blob() : null))
       .then(b => { if (b && selectedId === restoredId) { im.url = URL.createObjectURL(b); drawComments(); drawComposerImages(); drawOverallImages(); } }).catch(e => status(`Could not restore a screenshot: ${e.message}`, true)));
+    return d;
+  }
+  /** Shows a draft that another tab saved for this review. Runs only when this tab has no unsaved changes. */
+  function syncDraft() {
+    if (S.done || draftDirty || S.pendingImages) return;
+    const d = restore();
+    if (!d) return;
+    $('overall').value = S.overall;
+    $('btn-edit').textContent = S.editing ? 'Preview' : S.edited != null ? 'Edit text (edited)' : 'Edit text';
+    if (S.editing) { projectEditor(); updateEditReview(); } else drawDoc();
+    drawComments(); drawComposerImages(); drawOverallImages(); markSelection(); refresh();
   }
 
   function drawSessions() {
@@ -125,6 +146,7 @@
       S.images.forEach(im => { if (im.url) URL.revokeObjectURL(im.url); });
       Object.assign(S, { meta, comments: [], images: [], overall: '', edited: null, editing: false, sel: null, draftCommentId: null, done: false });
       draftKey = `thinklink:${meta.id}`;
+      draftDirty = false;
       $('newc').hidden = true; $('newc-text').value = '';
       $('editor').value = ''; $('editwrap').hidden = true; $('doc').hidden = false;
       $('edit-changes').open = false;
@@ -662,6 +684,7 @@
       const missing = S.comments.filter(c => !c.file && !c.diff && !commentRange(c));
       status(missing.length ? `${missing.length} comment selection(s) changed or removed. The comments are kept in the sidebar.` : '', !!missing.length);
     }
+    save();
   }
 
   let editTimer = 0;
@@ -892,7 +915,13 @@
   // Large diffs load and render only when the user asks, so the page stays responsive.
   const LARGE = Object.freeze({ lines: 1000, bytes: 256 * 1024, renderLines: 5000, step: 10 });
   const fmtBytes = n => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+  // Must match IMAGE_TYPES in lib/changes.js.
+  const isImagePath = p => /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(p || '');
+  const isImage = f => isImagePath(f.path) || isImagePath(f.oldPath);
+  const imageUrls = new Set();
+  function releaseImages() { imageUrls.forEach(url => URL.revokeObjectURL(url)); imageUrls.clear(); }
   function largeReason(f) {
+    if (isImage(f)) return '';
     const lines = (f.added || 0) + (f.deleted || 0);
     if (lines > LARGE.lines) return `${lines.toLocaleString()} changed lines`;
     if (f.size > LARGE.bytes) return `a new ${fmtBytes(f.size)} file`;
@@ -909,7 +938,7 @@
     if (name === 'changes' && !C.data && !C.loading) loadChanges();
   }
   function resetChanges() {
-    C.gen++; C.data = null; C.loading = null; C.patches.clear(); C.open.clear(); C.allow.clear();
+    C.gen++; C.data = null; C.loading = null; C.patches.clear(); C.open.clear(); C.allow.clear(); releaseImages();
     $('changes-groups').replaceChildren(); $('changes-status').textContent = ''; $('changes-base').textContent = '';
   }
   function loadChanges() {
@@ -936,6 +965,7 @@
   }
   function drawChanges() {
     const d = C.data;
+    releaseImages();
     $('changes-uncommitted').checked = C.uncommitted;
     $('layout-inline').setAttribute('aria-pressed', String(C.layout === 'inline'));
     $('layout-split').setAttribute('aria-pressed', String(C.layout === 'split'));
@@ -981,7 +1011,7 @@
         el('span', { className: 'diff-added', textContent: `+${f.added}` }), ' ', el('span', { className: 'diff-removed', textContent: `−${f.deleted}` }),
       ]),
       ...tags.map(t => el('span', { className: 'change-tag', textContent: t })),
-      ...(/^[MRCT]$/.test(f.status) ? [popoutButton(f)] : []),
+      ...(/^[MRCT]$/.test(f.status) && !isImage(f) ? [popoutButton(f)] : []),
     ]);
     const body = el('div', { className: 'change-body' });
     const box = el('details', { className: 'change-file' }, [summary, body]);
@@ -1040,6 +1070,10 @@
   }
   function drawFileBody(f, body, result) {
     const kids = [];
+    if (result.image) {
+      body.replaceChildren(imageCompare(f, result));
+      return;
+    }
     if (result.note) kids.push(el('p', { className: 'help', textContent: result.note }));
     if (result.model) {
       const lines = result.model.hunks.reduce((n, h) => n + h.lines.length, 0);
@@ -1051,6 +1085,40 @@
     }
     if (!kids.length) kids.push(el('p', { className: 'help', textContent: 'No line changes. For example, only the file mode changed.' }));
     body.replaceChildren(...kids);
+  }
+  /** Base and new versions of an image, side by side or stacked to match the diff layout. Blobs are cached with the diff result. */
+  function imageCompare(f, result) {
+    const sides = [];
+    if (result.image.old) sides.push(['old', result.image.new ? `Base (${C.data.base})` : 'Deleted', f.oldPath || f.path]);
+    if (result.image.new) sides.push(['new', result.image.old ? (C.uncommitted ? 'Working tree' : 'HEAD') : 'Added', f.path]);
+    const reviewId = selectedId, gen = C.gen;
+    result.blobs = result.blobs || {};
+    const figures = sides.map(([side, label, file]) => {
+      const caption = el('figcaption', {}, [el('strong', { textContent: label }), el('span', { className: 'image-meta', textContent: ' Loading…' })]);
+      const frame = el('div', { className: `image-frame side-${side}` });
+      const figure = el('figure', { className: 'image-side' }, [caption, frame]);
+      const meta = caption.lastChild;
+      const fail = message => { meta.textContent = ''; frame.replaceChildren(el('p', { className: 'file-error', textContent: message })); };
+      (async () => {
+        try {
+          if (!result.blobs[side]) {
+            const r = await api(`/api/changes/image?uncommitted=${C.uncommitted ? 1 : 0}&side=${side}&path=${encodeURIComponent(f.path)}`);
+            if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+            result.blobs[side] = await r.blob();
+          }
+          if (reviewId !== selectedId || gen !== C.gen) return;
+          const url = URL.createObjectURL(result.blobs[side]);
+          imageUrls.add(url);
+          const image = el('img', { alt: `${label}: ${file}` });
+          image.addEventListener('load', () => { meta.textContent = ` ${image.naturalWidth} × ${image.naturalHeight} · ${fmtBytes(result.blobs[side].size)}`; });
+          image.addEventListener('error', () => fail(`Could not display ${file} as an image.`));
+          image.src = url;
+          frame.replaceChildren(image);
+        } catch (e) { if (reviewId === selectedId && gen === C.gen) fail(`Could not load the image: ${e.message}`); }
+      })();
+      return figure;
+    });
+    return el('div', { className: `image-diff ${C.layout === 'split' ? 'split' : 'stacked'}` }, figures);
   }
   function parsePatch(patch) {
     const hunks = [];
@@ -1354,11 +1422,16 @@
     document.querySelectorAll('.emoji-picker').forEach(e => { e.hidden = false; e.open = false; });
     document.querySelectorAll('aside textarea, aside button, #overall, #overall-images button').forEach(e => { e.disabled = false; });
     if (S.meta.prevDiff) { $('banner').hidden = false; $('prevdiff').textContent = S.meta.prevDiff; }
-    restore();
+    const draft = restore();
     $('overall').value = S.overall;
     if (S.edited != null) $('btn-edit').textContent = 'Edit text (edited)';
     drawDoc(); drawComments(); drawComposerImages(); drawOverallImages(); refresh();
     if (S.meta.result) showFinal(S.meta.result, false);
+    else if (draft && draft.editing) {
+      toggleEdit();
+      const end = $('editor').value.length;
+      $('editor').setSelectionRange(Math.min(draft.editing.start || 0, end), Math.min(draft.editing.end || 0, end));
+    }
   }
   async function init() {
     if (!token) { status('This link has no access token. Open the full URL that the agent printed.', true); return; }
@@ -1500,11 +1573,13 @@
       if (files.length) { e.preventDefault(); files.forEach(file => addImage(file, imageTarget(e.target))); }
     });
     window.addEventListener('pagehide', () => {
+      if (S.editing) draftDirty = true; // keep the caret of the tab being edited
       persistDraft();
       api('/api/bye', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ client: clientId, defer: true }) }).catch(() => {});
     });
     window.addEventListener('pageshow', event => { if (event.persisted) beat(); });
+    window.addEventListener('storage', event => { if (draftKey && event.key === draftKey && event.newValue) syncDraft(); });
     beat();
     setInterval(beat, 15000);
   }

@@ -138,6 +138,15 @@ body.resizing { cursor:col-resize; user-select:none; }
 .change-counts { font:12px ui-monospace,Consolas,monospace; }
 .change-tag { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:10px; padding:0 8px; }
 .change-body { padding:0 12px 10px; }
+.image-diff { display:grid; gap:12px; padding-top:8px; }
+.image-diff.split { grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); }
+.image-side { margin:0; min-width:0; }
+.image-side figcaption { font-size:12px; margin-bottom:4px; }
+.image-meta { color:var(--muted); }
+.image-frame { border:1px solid var(--line); border-radius:4px; padding:8px; text-align:center;
+  background:repeating-conic-gradient(rgba(127,127,127,.15) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px; }
+.image-frame.side-old { border-color:#cf222e; } .image-frame.side-new { border-color:var(--ok); }
+.image-frame img { max-width:100%; max-height:70vh; object-fit:contain; vertical-align:middle; }
 .icon-button { border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:4px; padding:0 6px; line-height:1.5; font-size:12px; cursor:pointer; }
 .icon-button:hover, .icon-button:focus-visible { background:var(--soft); }
 .change-file-summary .popout { margin-left:auto; }

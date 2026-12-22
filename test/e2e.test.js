@@ -789,6 +789,8 @@ test('changes tab: PR and working-tree diffs, session grouping, refused paths, f
   g(root, 'init', '--bare', origin);
   g(root, 'clone', origin, work);
   write(work, 'src/app.js', 'one\ntwo\n'); write(work, 'pre.txt', 'pre\n');
+  const png = n => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x80, n]);
+  fs.writeFileSync(path.join(work, 'logo.png'), png(1));
   g(work, 'add', '.'); g(work, 'commit', '-m', 'base'); g(work, 'push', 'origin', 'HEAD:main');
   g(work, 'checkout', '-b', 'feature');
   write(work, 'old.md', 'before the session\n'); g(work, 'add', 'old.md'); g(work, 'commit', '-m', 'earlier work');
@@ -840,6 +842,22 @@ test('changes tab: PR and working-tree diffs, session grouping, refused paths, f
   for (const bad of ['tools%2Fgen.txt', '..%2Foutside.txt', 'nope.txt']) {
     assert.equal((await review.request(meta, 'GET', `/api/changes/file?path=${bad}`, { timeoutMs: 30000 })).status, 404, `${bad} must be refused in the PR view`);
   }
+
+  fs.writeFileSync(path.join(work, 'logo.png'), png(2)); g(work, 'commit', '-am', 'new logo');
+  fs.writeFileSync(path.join(work, 'logo.png'), png(3));
+  fs.writeFileSync(path.join(work, 'shot.png'), png(4));
+  const imageDiff = (await review.request(meta, 'GET', '/api/changes/file?path=logo.png', { timeoutMs: 30000 })).json;
+  assert.deepEqual(imageDiff.image, { old: true, new: true }, 'image diffs offer both sides to the page');
+  const img = (file, side, uncommitted = false) => changes.fileImage({ cwd: work }, { file, side, uncommitted });
+  assert.deepEqual(await img('logo.png', 'old'), { data: png(1), type: 'image/png' }, 'the base side is the exact merge-base bytes');
+  assert.deepEqual((await img('logo.png', 'new')).data, png(2), 'the PR view shows the committed bytes');
+  assert.deepEqual((await img('logo.png', 'new', true)).data, png(3), 'uncommitted changes show the working tree');
+  assert.deepEqual((await img('shot.png', 'new', true)).data, png(4));
+  await assert.rejects(img('shot.png', 'old', true), { status: 404 }, 'a new image has no base side');
+  await assert.rejects(img('src/app.js', 'new'), { status: 400 }, 'only image files are served');
+  await assert.rejects(img('shot.png', 'new'), { status: 404 }, 'files outside the current list are refused');
+  assert.equal((await review.request(meta, 'GET', '/api/changes/image?path=logo.png&side=both', { timeoutMs: 30000 })).status, 400);
+  g(work, 'reset', '-q', '--hard', 'HEAD~1'); fs.rmSync(path.join(work, 'shot.png'));
 
   g(root, 'clone', origin, other);
   write(other, 'main-only.txt', 'new on main\n'); g(other, 'add', '.'); g(other, 'commit', '-m', 'main moves'); g(other, 'push', 'origin', 'HEAD:main');
