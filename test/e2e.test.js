@@ -665,6 +665,19 @@ test('session sidebar selects the latest review and routes feedback to the selec
   assert.equal(review.getResult(a2.id), null);
   assert.equal((await review.request(meta, 'GET', '/api/sessions')).status, 200);
   assert.equal((await raw(meta.port, { path: '/api/doc', headers: { ...headers, 'x-thinklink-review': '../../escape' } })).status, 400);
+
+  const pendingA = review.waitForResult(a2.id, 10);
+  const hidden = await review.request(meta, 'POST', '/api/sessions/hide', { body: { id: a2.id } });
+  assert.equal(hidden.status, 200);
+  assert.equal((await pendingA).status, 'deferred', 'removing a waiting review defers it, so the agent stops waiting');
+  assert.ok(!(await review.request(meta, 'GET', '/api/sessions')).json.some(s => s.session === 'sidebar-a'), 'the session leaves the list');
+  assert.equal((await review.request(meta, 'POST', '/api/sessions/hide', { body: { id: '../x' } })).status, 400);
+  assert.ok(fs.existsSync(path.join(core.reviewDir(a2.id), 'doc.md')), 'files are kept until normal cleanup');
+  await review.reopenReview(a2.id, false);
+  assert.ok((await review.request(meta, 'GET', '/api/sessions')).json.some(s => s.id === a2.id), 'reopening shows the session again');
+  await review.request(meta, 'POST', '/api/sessions/hide', { body: { id: a2.id } });
+  await review.openReview({ content: '# Again', session: 'sidebar-a', harness: 'copilot', title: 'First task again', open: false });
+  assert.ok((await review.request(meta, 'GET', '/api/sessions')).json.some(s => s.session === 'sidebar-a'), 'a new review in the session shows it again');
 });
 
 test('on-demand session bridge uses a unique request, not the folder', async () => {
@@ -853,6 +866,11 @@ test('changes tab: PR and working-tree diffs, session grouping, refused paths, f
   assert.deepEqual((await img('logo.png', 'new')).data, png(2), 'the PR view shows the committed bytes');
   assert.deepEqual((await img('logo.png', 'new', true)).data, png(3), 'uncommitted changes show the working tree');
   assert.deepEqual((await img('shot.png', 'new', true)).data, png(4));
+  fs.writeFileSync(path.join(work, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>\n');
+  assert.deepEqual((await review.request(meta, 'GET', '/api/changes/file?uncommitted=1&path=icon.svg', { timeoutMs: 30000 })).json.image,
+    { old: false, new: true }, 'SVG shows as a rendered image, not a text diff');
+  assert.equal((await img('icon.svg', 'new', true)).type, 'image/svg+xml');
+  fs.rmSync(path.join(work, 'icon.svg'));
   await assert.rejects(img('shot.png', 'old', true), { status: 404 }, 'a new image has no base side');
   await assert.rejects(img('src/app.js', 'new'), { status: 400 }, 'only image files are served');
   await assert.rejects(img('shot.png', 'new'), { status: 404 }, 'files outside the current list are refused');
@@ -868,9 +886,11 @@ test('changes tab: PR and working-tree diffs, session grouping, refused paths, f
 
   const decided = await decide(meta, { action: 'changes', comments: [{ quote: '2', text: 'Use a word.',
     diff: { file: 'src/app.js', side: 'new', line: 2, base: 'origin/main', uncommitted: false } },
-  { quote: '2\nthr', text: 'Selected text across lines.', diff: { file: 'src/app.js', side: 'new', line: 2, endLine: 3, base: 'origin/main', uncommitted: true } }] });
+  { quote: '2\nthr', text: 'Selected text across lines.', diff: { file: 'src/app.js', side: 'new', line: 2, endLine: 3, base: 'origin/main', uncommitted: true } },
+  { quote: '', text: 'Make the logo smaller.', diff: { file: 'logo.png', whole: true, line: 'ignored', base: 'origin/main', uncommitted: false } }] });
   assert.match(decided.json.text, /\[Diff vs origin\/main\] src\/app\.js, line 2 — "2" → Use a word\./);
   assert.match(decided.json.text, /\[Diff vs origin\/main, with uncommitted changes\] src\/app\.js, lines 2–3 — "2 thr" → Selected text across lines\./);
+  assert.match(decided.json.text, /\[Diff vs origin\/main\] logo\.png, whole file → Make the logo smaller\./);
 });
 
 test('edit preview returns selected-review diff without changing the saved document or decision', async () => {

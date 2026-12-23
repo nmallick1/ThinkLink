@@ -386,8 +386,9 @@
     return { text, markers };
   }
 
-  /** "line 5", "lines 5–8", with "(removed)" for lines that exist only in the base version. */
+  /** "line 5", "lines 5–8", with "(removed)" for lines that exist only in the base version, or "whole file". */
   function diffLines(d) {
+    if (d.whole) return 'whole file';
     const range = d.endLine > d.line ? `lines ${d.line}–${d.endLine}` : `line ${d.line}`;
     return `${range}${d.side === 'old' ? ` (removed line${d.endLine > d.line ? 's' : ''})` : ''}`;
   }

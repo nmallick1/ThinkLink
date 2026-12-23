@@ -125,7 +125,7 @@ async function main() {
       const session = typeof f.session === 'string' ? f.session : context.session;
       const harness = typeof f.harness === 'string' ? f.harness : (!f.session ? context.harness : undefined);
       if (!session || !harness) throw new Error('A real session ID and harness are required. Use --context <path from thinklink path --request UUID> with the session hook, or --session <id> --harness <name>.');
-      const latest = require('../lib/session-list').listSessions({ kind: 'explain' })
+      const latest = require('../lib/session-list').listSessions({ kind: 'explain', includeHidden: true })
         .find(item => item.session === session && item.harness === harness);
       if (!latest) throw new Error('No exploration was found for this session. Use /thinklink explain followed by a question to start one.');
       const { reopenReview, getDeferred, getResult } = require('../lib/review');

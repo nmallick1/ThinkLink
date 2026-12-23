@@ -28,7 +28,7 @@ node bin\thinklink.js install
 - **Explore a diagram:** Run `/thinklink explain <question>`. Edit the diagram, drill down into a box, or ask the agent a question. **Done pauses the exploration; it does not approve implementation.**
 - **Resume a diagram:** Run `/thinklink explain` in the same agent session. Your drawings, comments and replies are retained.
 - **Referenced files:** Open local Markdown files inline and view local images in the review. Unavailable paths remain plain text.
-- **Sessions:** Use the sidebar to switch between reviews and find earlier sessions. Drafts stay separate.
+- **Sessions:** Use the sidebar to switch between reviews and find earlier sessions. Drafts stay separate. Select **×** on an entry to remove it from the list.
 - **Review the branch:** Open the **Review diff** tab to see the diff against `origin/main`, as a PR would show it. Files are grouped so the ones this agent session changed come first, apart from build output and temporary files. ThinkLink never creates the PR; **Fetch** updates the base only when you click it.
 - **Turn plan reviews on or off:** Use `/thinklink on`, `/thinklink off`, or `/thinklink status`.
 

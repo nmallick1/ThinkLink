@@ -84,7 +84,7 @@
       S.sel = d.composer.anchor; S.draftCommentId = d.composer.id;
       $('newc').hidden = false;
       $('newc-text').value = d.composer.text || '';
-      $('newc-quote').textContent = S.sel.quote;
+      $('newc-quote').textContent = quoteText(S.sel);
       $('newc-path').textContent = anchorLabel(S.sel);
     } else {
       S.sel = null; S.draftCommentId = null;
@@ -115,9 +115,23 @@
       ]);
       button.setAttribute('aria-current', String(s.id === selectedId));
       button.addEventListener('click', () => switchReview(s.id));
-      return el('li', {}, [button]);
+      const remove = el('button', { type: 'button', className: 'session-remove', textContent: '×', title: 'Remove from this list' });
+      remove.setAttribute('aria-label', `Remove ${s.title} from the sessions list`);
+      remove.addEventListener('click', () => hideSession(s));
+      return el('li', { className: 'session-entry' }, [button, remove]);
     }));
     $('session-status').textContent = sessions.length ? '' : 'No sessions with an ID yet.';
+  }
+  /** Removes a session from the list. Its files are kept until normal cleanup, and a new review in that session shows it again. */
+  async function hideSession(s) {
+    if (s.status === 'pending' && !confirm(`"${s.title}" is waiting for your review. Removing it defers the review without a decision, and the agent stops waiting. Remove it?`)) return;
+    try {
+      await apiJson('/api/sessions/hide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: s.id }) });
+    } catch (e) { status(`Could not remove the session: ${e.message}`, true); return; }
+    sessions = sessions.filter(x => x.id !== s.id);
+    sessionSignature = JSON.stringify(sessions);
+    drawSessions();
+    if (s.id === selectedId && sessions.length) switchReview(sessions[0].id);
   }
   async function updateSessions() {
     try {
@@ -384,6 +398,7 @@
     setTimeout(() => b.classList.remove('flash'), 1200);
   }
   const pathText = p => (p && p.length ? `§ ${p.join(' › ')}` : '§ (top)');
+  const quoteText = a => a.quote || (a.diff && a.diff.whole ? a.diff.file : '');
   function anchorLabel(a) {
     if (a.diff) return `Diff · ${a.diff.file}, ${diffLines(a.diff)}`;
     return `${a.fileLabel ? `${a.fileLabel} · ` : ''}${pathText(a.path)}`;
@@ -507,7 +522,7 @@
         drawComments(); markCommented(); save();
         if ($('comments-pane').hidden) (S.editing ? $('editor') : $('doc')).focus();
       });
-      const q = el('blockquote', { textContent: c.quote, title: 'Show in the document' });
+      const q = el('blockquote', { textContent: quoteText(c), title: 'Show in the document' });
       q.addEventListener('click', () => flash(c));
       const imgs = S.images.filter(im => im.commentId === c.id).map(im => imagePreview(im, () => {
         S.images = S.images.filter(x => x !== im); drawComments(); save();
@@ -614,7 +629,7 @@
     if (!S.sel) return;
     S.draftCommentId = `c-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     $('newc').hidden = false;
-    $('newc-quote').textContent = S.sel.quote;
+    $('newc-quote').textContent = quoteText(S.sel);
     $('newc-path').textContent = anchorLabel(S.sel);
     $('newc-text').value = '';
     updateLayout();
@@ -916,7 +931,7 @@
   const LARGE = Object.freeze({ lines: 1000, bytes: 256 * 1024, renderLines: 5000, step: 10 });
   const fmtBytes = n => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
   // Must match IMAGE_TYPES in lib/changes.js.
-  const isImagePath = p => /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(p || '');
+  const isImagePath = p => /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i.test(p || '');
   const isImage = f => isImagePath(f.path) || isImagePath(f.oldPath);
   const imageUrls = new Set();
   function releaseImages() { imageUrls.forEach(url => URL.revokeObjectURL(url)); imageUrls.clear(); }
@@ -1107,18 +1122,32 @@
             result.blobs[side] = await r.blob();
           }
           if (reviewId !== selectedId || gen !== C.gen) return;
-          const url = URL.createObjectURL(result.blobs[side]);
-          imageUrls.add(url);
+          const data = result.blobs[side];
+          let src;
+          if (data.type === 'image/svg+xml') {
+            // A data: URL cannot be opened as a page, so the SVG never runs as a document of this origin.
+            src = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(data);
+            });
+            if (reviewId !== selectedId || gen !== C.gen) return;
+          } else { src = URL.createObjectURL(data); imageUrls.add(src); }
           const image = el('img', { alt: `${label}: ${file}` });
-          image.addEventListener('load', () => { meta.textContent = ` ${image.naturalWidth} × ${image.naturalHeight} · ${fmtBytes(result.blobs[side].size)}`; });
+          image.addEventListener('load', () => { meta.textContent = ` ${image.naturalWidth} × ${image.naturalHeight} · ${fmtBytes(data.size)}`; });
           image.addEventListener('error', () => fail(`Could not display ${file} as an image.`));
-          image.src = url;
+          image.src = src;
           frame.replaceChildren(image);
         } catch (e) { if (reviewId === selectedId && gen === C.gen) fail(`Could not load the image: ${e.message}`); }
       })();
       return figure;
     });
-    return el('div', { className: `image-diff ${C.layout === 'split' ? 'split' : 'stacked'}` }, figures);
+    const comment = el('button', { type: 'button', textContent: 'Comment on this file', disabled: S.done });
+    comment.addEventListener('click', () => startFileComment(f));
+    return el('div', {}, [
+      el('div', { className: `image-diff ${C.layout === 'split' ? 'split' : 'stacked'}` }, figures),
+      el('div', { className: 'row image-actions' }, [comment]),
+    ]);
   }
   function parsePatch(patch) {
     const hunks = [];
@@ -1310,6 +1339,18 @@
     S.sel = { path: [], quote, diff };
     openNewComment();
   }
+  /** A comment about a whole file, such as an image, rather than about its lines. */
+  function startFileComment(f) {
+    if (S.done || !C.data) return;
+    if (S.pendingImages) { status('Wait for the screenshot to finish uploading before starting another comment.', true); return; }
+    const diff = { file: f.path, whole: true, base: C.data.base, uncommitted: C.uncommitted };
+    if (!$('newc').hidden) {
+      if (S.sel && S.sel.diff && JSON.stringify(S.sel.diff) === JSON.stringify(diff)) { $('newc-text').focus(); return; }
+      addComment();
+    }
+    S.sel = { path: [], quote: '', diff };
+    openNewComment();
+  }
   // Selecting text in a diff starts a comment on that text, like selecting text in the document.
   function onDiffSelect() {
     if (S.done || !C.data) return;
@@ -1356,6 +1397,12 @@
     if (!box) return;
     group.open = true; box.open = true;
     await showFile(f, box.querySelector('.change-body'));
+    if (d.whole) {
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      box.classList.add('flash');
+      setTimeout(() => box.classList.remove('flash'), 1200);
+      return;
+    }
     const cell = box.querySelector(`[data-anchor="${d.side}:${d.line}"]`);
     if (!cell) { status(`Line ${d.line} of ${d.file} is not in the current diff.`, true); return; }
     cell.scrollIntoView({ behavior: 'smooth', block: 'center' });
